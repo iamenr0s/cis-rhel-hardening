@@ -1,0 +1,17 @@
+---
+# =============================================================================
+#  site.yml - apply CIS RHEL 8/9/10 hardening (REMEDIATION - CHANGES THE HOSTS)
+#
+#  Dry run first:
+#    ansible-playbook site.yml --check --diff
+#  Apply (after testing on non-production hosts):
+#    ansible-playbook site.yml -e cis_accept_risk=true
+#  Profile and per-control settings: group_vars/ or
+#  roles/rhel_cis/defaults/main.yml
+# =============================================================================
+- name: Apply CIS Benchmark hardening to RHEL 8/9/10 family hosts
+  hosts: "{{ cis_target_hosts | default('cis_hardening') }}"
+  become: true
+  gather_facts: true
+  roles:
+    - role: rhel_cis

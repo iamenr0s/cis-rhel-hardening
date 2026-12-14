@@ -1,0 +1,25 @@
+---
+# =============================================================================
+#  image_finalize - generalise ("seal") the hardened test VM so its disk can be
+#  used as a template, then power it off.
+#  Runs INSIDE the test VM, as the last step, after hardening and scanning.
+# =============================================================================
+
+# Remove OpenSCAP and the SCAP content again. Keep them (false) if you want
+# to scan deployed VMs from Satellite or with scan.yml without installing them.
+image_finalize_remove_scan_tools: false
+
+# Rebuild the AIDE database on each new VM's first boot, instead of shipping
+# the build VM's database.
+image_finalize_aide_firstboot: true
+
+# Record build details in the image.
+image_finalize_release_file: /etc/cis-image-release
+# Benchmark name written to that file.
+image_finalize_benchmark: ""
+
+# Account used for the build; removed at the very end.
+image_finalize_build_user: "{{ image_build_user | default('cisbuild') }}"
+
+# Trim free space so the exported image is small (needs discard support).
+image_finalize_fstrim: true

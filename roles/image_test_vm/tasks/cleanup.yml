@@ -1,0 +1,17 @@
+---
+# Remove a test VM and its disk (used before a build and by cleanup.yml).
+- name: cleanup | Destroy and undefine any VM called {{ image_test_vm_name }}
+  ansible.builtin.shell: |
+    if virsh -c {{ image_test_vm_uri }} dominfo {{ image_test_vm_name }} >/dev/null 2>&1; then
+      virsh -c {{ image_test_vm_uri }} destroy {{ image_test_vm_name }} >/dev/null 2>&1 || true
+      virsh -c {{ image_test_vm_uri }} undefine {{ image_test_vm_name }} --nvram >/dev/null 2>&1 \
+        || virsh -c {{ image_test_vm_uri }} undefine {{ image_test_vm_name }} >/dev/null 2>&1
+      echo removed
+    fi
+  register: _vm_cleanup
+  changed_when: "'removed' in _vm_cleanup.stdout"
+
+- name: cleanup | Remove a leftover VM disk called {{ image_test_vm_name }}
+  ansible.builtin.file:
+    path: "{{ image_test_vm_pool_dir }}/{{ image_test_vm_name }}.qcow2"
+    state: absent

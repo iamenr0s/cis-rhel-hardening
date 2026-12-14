@@ -1,0 +1,40 @@
+---
+# =============================================================================
+#  Image build settings (image_build.yml). Full lists of options:
+#    roles/image_compose/defaults/main.yml   - blueprint, partitions, targets
+#    roles/image_test_vm/defaults/main.yml   - temporary build VM
+#    roles/cis_scan/defaults/main.yml        - OpenSCAP scoring
+#    roles/image_publish/defaults/main.yml   - formats, oVirt upload
+# =============================================================================
+
+image_name: el9-cis
+image_version: "1.0.0"
+image_target: ovirt            # ovirt | kvm | openstack | vmware | hyperv | raw
+image_distro: ""               # "" = same as this build host, e.g. "rhel-9.6"
+
+# Hardening applied inside the image (any rhel_cis variable can go here).
+image_cis_vars:
+  cis_level: 1
+  cis_profile: server
+  # cis_chrony_servers: [ntp1.example.com, ntp2.example.com]
+  # cis_rsyslog_remote_target: "loghost.example.com:514"
+  # cis_grub_password_hash: "{{ vault_grub_password_hash }}"
+
+# Shared by several roles and by the plays in image_build.yml, so they are set
+# here: role defaults are not visible to the other plays.
+image_work_dir: /var/lib/cis-image-build
+image_output_dir: "{{ image_work_dir }}/output/{{ _image_build_id }}"
+image_test_vm_name: "cisbuild-{{ _image_build_id | default('vm') }}"
+
+# The image is only published if the OpenSCAP CIS score reaches this value.
+image_min_score: 80
+# Run the hardening role twice (second run settles reboot-dependent changes).
+image_harden_passes: 2
+
+# oVirt / RHV / OLVM (image_target: ovirt)
+image_ovirt_url: https://engine.example.com/ovirt-engine/api
+image_ovirt_username: admin@internal
+image_ovirt_password: "{{ vault_image_ovirt_password | default('') }}"
+image_ovirt_ca_file: /etc/pki/ovirt-engine/ca.pem
+image_ovirt_cluster: Default
+image_ovirt_storage_domain: data

@@ -1,0 +1,37 @@
+---
+# =============================================================================
+#  image_test_vm - boot the composed image as a temporary VM on the build host
+#
+#  The VM is used to run the rhel_cis role and the OpenSCAP scan against the
+#  real image, then it is shut down and its disk becomes the final image.
+#  Needs KVM on the build host. If the build host is itself a VM (e.g. on
+#  oVirt), enable nested virtualization for it.
+# =============================================================================
+image_test_vm_install_packages: true
+image_test_vm_packages: [qemu-kvm, libvirt-daemon-kvm, libvirt-client, virt-install, qemu-img]
+image_test_vm_uri: qemu:///system
+image_test_vm_name: "cisbuild-{{ _image_build_id | default('vm') }}"
+# In-memory inventory group the VM is added to (image_build.yml targets it).
+image_test_vm_group: cis_image_vm
+# Disk of the VM = the image being built. Must be in a directory libvirt can
+# use under SELinux (virt_image_t), such as the default pool.
+image_test_vm_pool_dir: /var/lib/libvirt/images
+image_test_vm_memory_mib: 4096
+image_test_vm_vcpus: 2
+image_test_vm_network: default
+# virt-install OS variant. Empty = let virt-install decide (detect=on,require=off).
+# Set e.g. rhel9.6 if your osinfo-db knows it.
+image_test_vm_os_variant: ""
+image_test_vm_boot_timeout: 600       # seconds to get an IP and SSH
+image_test_vm_shutdown_timeout: 600
+
+# Temporary build account, created by cloud-init in the test VM only and
+# deleted by image_finalize before the image is sealed.
+image_build_user: cisbuild
+# Where the throwaway SSH key pair is created on the Ansible controller.
+image_build_key_dir: "{{ playbook_dir }}/.build-keys"
+
+# The test VM sits on the libvirt NAT network of the build host, so the
+# controller reaches it through the build host (SSH ProxyJump).
+# auto = use ProxyJump unless the build host is the controller itself.
+image_test_vm_proxyjump: auto

@@ -1,0 +1,20 @@
+---
+# Settings for every host in the cis_hardening group (EL8, EL9 and EL10).
+# Full list of toggles: roles/rhel_cis/defaults/main.yml
+
+# Connect as a normal sudo-capable user, NOT root (root SSH login is disabled).
+ansible_user: ansible
+
+# Default profile. Overridden per group in the files below.
+cis_level: 1
+cis_profile: server
+
+# Uncomment ONLY after testing on non-production systems.
+# cis_accept_risk: true
+
+# Site-specific values you will almost certainly want to set:
+# cis_chrony_servers: [ntp1.example.com, ntp2.example.com]
+# cis_ssh_allow_groups: [wheel, ansible]     # make sure your Ansible user is in one
+# cis_rsyslog_remote_target: "loghost.example.com:514"
+# cis_grub_password_hash: "{{ vault_grub_password_hash }}"
+# cis_su_group_members: []

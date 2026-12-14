@@ -1,0 +1,38 @@
+---
+# Shared helper: disable a list of kernel modules (_cis_kmods)
+# CIS method: "install <mod> /bin/false" + "blacklist <mod>", then unload.
+- name: "Disable kernel modules via modprobe.d | CIS {{ _cis_kmod_ref }}"
+  ansible.builtin.copy:
+    dest: "/etc/modprobe.d/cis-{{ item }}.conf"
+    content: |
+      # Managed by Ansible (rhel_cis) - CIS {{ _cis_kmod_ref }}
+      install {{ item }} /bin/false
+      blacklist {{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _cis_kmods }}"
+
+- name: "List loaded kernel modules | CIS {{ _cis_kmod_ref }}"
+  ansible.builtin.command: cat /proc/modules
+  register: _cis_loaded_modules
+  changed_when: false
+  check_mode: false
+
+- name: "Unload modules that are currently loaded | CIS {{ _cis_kmod_ref }}"
+  ansible.builtin.command: modprobe -r {{ item }}
+  loop: "{{ _cis_kmods }}"
+  when: (item | replace('-', '_')) in (_cis_loaded_modules.stdout_lines | map('split') | map('first') | list)
+  register: _cis_unload
+  changed_when: _cis_unload.rc == 0
+  failed_when: false
+
+- name: "Report modules that could not be unloaded (in use) | CIS {{ _cis_kmod_ref }}"
+  ansible.builtin.set_fact:
+    _cis_findings: "{{ _cis_findings + ['Module ' ~ item.item ~ ' is in use and stays loaded until reboot'] }}"
+  loop: "{{ _cis_unload.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.rc is defined
+    - item.rc != 0

@@ -1,0 +1,171 @@
+---
+- name: start | Install virtualization packages on the build host
+  ansible.builtin.dnf:
+    name: "{{ image_test_vm_packages }}"
+    state: present
+  when: image_test_vm_install_packages | bool
+
+- name: start | Check that KVM is available
+  ansible.builtin.stat:
+    path: /dev/kvm
+  register: _vm_kvm
+
+- name: start | Stop if there is no /dev/kvm
+  ansible.builtin.assert:
+    that: _vm_kvm.stat.exists
+    fail_msg: >-
+      /dev/kvm is missing on {{ inventory_hostname }}. The build host needs
+      hardware virtualization; if it is itself a VM, enable nested virtualization.
+    quiet: true
+
+- name: start | List libvirt units
+  ansible.builtin.command: systemctl list-unit-files --no-legend --no-pager virtqemud.socket libvirtd.service  # noqa command-instead-of-module
+  register: _vm_units
+  changed_when: false
+  failed_when: false
+
+- name: start | Start libvirt (modular daemon where available)
+  ansible.builtin.systemd_service:
+    name: "{{ 'virtqemud.socket' if 'virtqemud.socket' in _vm_units.stdout else 'libvirtd.service' }}"
+    enabled: true
+    state: started
+
+- name: start | Ensure the libvirt network is running
+  ansible.builtin.command: virsh -c {{ image_test_vm_uri }} net-start {{ image_test_vm_network }}
+  register: _vm_net
+  changed_when: _vm_net.rc == 0
+  failed_when: _vm_net.rc != 0 and 'already active' not in _vm_net.stderr
+
+- name: start | Remove any leftover VM with the same name
+  ansible.builtin.include_tasks: cleanup.yml
+
+- name: start | Copy the base image to the VM disk
+  ansible.builtin.command: >-
+    cp --sparse=always {{ image_base_image | quote }}
+    {{ image_test_vm_pool_dir }}/{{ image_test_vm_name }}.qcow2
+  changed_when: true
+
+- name: start | Restore SELinux labels on the VM disk
+  ansible.builtin.command: restorecon {{ image_test_vm_pool_dir }}/{{ image_test_vm_name }}.qcow2
+  changed_when: false
+  failed_when: false
+
+# --- throwaway SSH key on the controller -------------------------------------
+- name: start | Create the key directory on the controller
+  ansible.builtin.file:
+    path: "{{ image_build_key_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+
+- name: start | Create a throwaway SSH key for this build
+  ansible.builtin.command: >-
+    ssh-keygen -q -t ed25519 -N '' -C cis-image-build
+    -f {{ image_build_key_dir }}/{{ image_test_vm_name }}
+  args:
+    creates: "{{ image_build_key_dir }}/{{ image_test_vm_name }}"
+  delegate_to: localhost
+  become: false
+
+- name: start | Read the public key
+  ansible.builtin.set_fact:
+    _vm_pubkey: "{{ lookup('ansible.builtin.file', image_build_key_dir ~ '/' ~ image_test_vm_name ~ '.pub') }}"
+
+# --- cloud-init seed ----------------------------------------------------------
+- name: start | Write cloud-init user-data and meta-data
+  ansible.builtin.copy:
+    dest: "{{ image_work_dir }}/{{ _image_build_id }}/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0600"
+  loop:
+    - name: user-data
+      content: |
+        #cloud-config
+        users:
+          - name: start | {{ image_build_user }}
+            groups: [wheel]
+            sudo: "ALL=(ALL) NOPASSWD:ALL"
+            shell: /bin/bash
+            lock_passwd: true
+            ssh_authorized_keys:
+              - {{ _vm_pubkey }}
+        ssh_pwauth: false
+    - name: meta-data
+      content: |
+        instance-id: {{ image_test_vm_name }}
+        local-hostname: {{ image_test_vm_name }}
+  loop_control:
+    label: "{{ item.name }}"
+
+# --- boot ---------------------------------------------------------------------
+- name: start | Create and boot the test VM
+  ansible.builtin.command:
+    argv:
+      - virt-install
+      - --connect={{ image_test_vm_uri }}
+      - --name={{ image_test_vm_name }}
+      - --memory={{ image_test_vm_memory_mib }}
+      - --vcpus={{ image_test_vm_vcpus }}
+      - --import
+      - --disk=path={{ image_test_vm_pool_dir }}/{{ image_test_vm_name }}.qcow2,format=qcow2,bus=virtio
+      - --network=network={{ image_test_vm_network }},model=virtio
+      - "--os-variant={{ image_test_vm_os_variant if image_test_vm_os_variant | length > 0 else 'detect=on,require=off' }}"
+      - --cloud-init=user-data={{ image_work_dir }}/{{ _image_build_id }}/user-data,meta-data={{ image_work_dir }}/{{ _image_build_id }}/meta-data
+      - --graphics=none
+      - --noautoconsole
+  changed_when: true
+
+- name: start | Make sure the VM is running
+  ansible.builtin.command: virsh -c {{ image_test_vm_uri }} start {{ image_test_vm_name }}
+  register: _vm_start
+  changed_when: _vm_start.rc == 0
+  failed_when: _vm_start.rc != 0 and 'already active' not in _vm_start.stderr
+
+- name: start | Wait for the VM to get an IP address
+  ansible.builtin.command: virsh -c {{ image_test_vm_uri }} domifaddr {{ image_test_vm_name }} --source lease
+  register: _vm_addr
+  changed_when: false
+  until: _vm_addr.stdout is search('ipv4')
+  retries: "{{ ((image_test_vm_boot_timeout | int) / 5) | int }}"
+  delay: 5
+
+- name: start | Record the VM IP address
+  ansible.builtin.set_fact:
+    _vm_ip: "{{ _vm_addr.stdout | regex_search('(\\d{1,3}\\.){3}\\d{1,3}') }}"
+
+- name: start | Wait for SSH on the VM
+  ansible.builtin.wait_for:
+    host: "{{ _vm_ip }}"
+    port: 22
+    timeout: "{{ image_test_vm_boot_timeout }}"
+    search_regex: OpenSSH
+
+- name: start | Work out how the controller reaches the VM
+  ansible.builtin.set_fact:
+    _vm_use_jump: >-
+      {{ (image_test_vm_proxyjump == 'auto' and inventory_hostname not in ['localhost', '127.0.0.1']
+          and (hostvars[inventory_hostname].ansible_connection | default('ssh')) != 'local')
+         or image_test_vm_proxyjump | string | lower in ['true', 'yes'] }}
+
+- name: start | Add the test VM to the in-memory inventory
+  ansible.builtin.add_host:
+    name: "{{ image_test_vm_name }}"
+    groups: ["{{ image_test_vm_group }}"]
+    ansible_host: "{{ _vm_ip }}"
+    ansible_user: "{{ image_build_user }}"
+    ansible_ssh_private_key_file: "{{ image_build_key_dir }}/{{ image_test_vm_name }}"
+    ansible_ssh_common_args: >-
+      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+      {{ ('-o ProxyJump=' ~ (hostvars[inventory_hostname].ansible_user | default(lookup('ansible.builtin.env', 'USER')))
+          ~ '@' ~ (hostvars[inventory_hostname].ansible_host | default(inventory_hostname))
+          ~ ':' ~ (hostvars[inventory_hostname].ansible_port | default(22)))
+         if (_vm_use_jump | bool) else '' }}
+    image_build_host: "{{ inventory_hostname }}"
+    image_build_id: "{{ _image_build_id }}"
+    image_target: "{{ image_target }}"
+    image_build_user: "{{ image_build_user }}"
+
+- name: start | Test VM ready
+  ansible.builtin.debug:
+    msg: "{{ image_test_vm_name }} is up at {{ _vm_ip }}{{ ' (via ProxyJump ' ~ inventory_hostname ~ ')' if (_vm_use_jump | bool) else '' }}"

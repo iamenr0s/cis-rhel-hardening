@@ -1,0 +1,4 @@
+---
+# Default entry point = start the VM. Use tasks_from: stop / cleanup for the rest.
+- name: Start the test VM
+  ansible.builtin.include_tasks: start.yml

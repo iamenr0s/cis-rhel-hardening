@@ -1,0 +1,88 @@
+---
+# Profile helpers derived from cis_level / cis_profile.
+# Do not override these; set cis_level and cis_profile instead.
+cis_l1: true
+cis_l1_server: "{{ cis_profile == 'server' }}"
+cis_l1_server_l2_ws: "{{ cis_profile == 'server' or (cis_level | int) >= 2 }}"
+cis_l2: "{{ (cis_level | int) >= 2 }}"
+cis_l2_server: "{{ (cis_level | int) >= 2 and cis_profile == 'server' }}"
+
+# Levels whose controls apply to the selected profile (matches the `level` keys
+# in cis_unneeded_services).
+cis_active_levels: >-
+  {{ ['l1']
+     + (['l1_server'] if cis_l1_server | bool else [])
+     + (['l1_server_l2_ws'] if cis_l1_server_l2_ws | bool else [])
+     + (['l2'] if cis_l2 | bool else [])
+     + (['l2_server'] if cis_l2_server | bool else []) }}
+
+# Kernel modules to disable for 1.1.1.x
+cis_fs_modules_disabled: >-
+  {{ (cis_fs_modules_l1 if cis_disable_fs_modules_l1 | bool else [])
+     + (cis_fs_modules_l2 if cis_disable_fs_modules_l2 | bool else [])
+     + (['usb-storage'] if cis_disable_usb_storage | bool else [])
+     + (['overlay'] if cis_disable_overlay | bool else []) }}
+
+cis_nologin_shells: [/sbin/nologin, /usr/sbin/nologin, /bin/false, /usr/bin/false]
+
+# -----------------------------------------------------------------------------
+# Per-major-version facts. Selected automatically from the host's
+# ansible_facts.distribution_major_version. Defaults in defaults/main.yml
+# read from here, so you can still override any of them in group_vars.
+# -----------------------------------------------------------------------------
+cis_os_matrix:
+  "8":
+    benchmark: CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0
+    # EL8 system Python is 3.6 (platform-python). ansible-core 2.17+ cannot run
+    # the dnf module there, so EL8 hosts must be managed with ansible-core 2.16.
+    max_ansible_core: "2.16"
+    yescrypt: false
+    sha1_in_certs: false          # crypto-policies on EL8 has no sha1_in_certs key
+    network_scripts: true
+  "9":
+    benchmark: CIS Red Hat Enterprise Linux 9 Benchmark v2.0.0
+    max_ansible_core: ""
+    yescrypt: false
+    sha1_in_certs: true
+    network_scripts: true
+  "10":
+    benchmark: CIS Red Hat Enterprise Linux 10 Benchmark v1.0.1
+    max_ansible_core: ""
+    yescrypt: true
+    sha1_in_certs: true
+    network_scripts: false        # /etc/sysconfig/network-scripts is gone in EL10
+
+cis_os: "{{ cis_os_matrix[ansible_facts.distribution_major_version | string] | default({}) }}"
+
+# Crypto policy sub-policy module contents (1.6.x)
+cis_crypto_pmod_content:
+  NO-SHA1: |
+    # CIS 1.6.2 - disable SHA-1 signatures and hashes
+    hash = -SHA1
+    sign = -*-SHA1
+    {{ 'sha1_in_certs = 0' if (cis_os.sha1_in_certs | default(true) | bool) else '' }}
+  NO-WEAKMAC: |
+    # CIS 1.6.3 - disable MACs shorter than 128 bits
+    mac = -*-64*
+  NO-SSHCBC: |
+    # CIS 1.6.4 - disable CBC ciphers for SSH
+    cipher@SSH = -*-CBC
+  NO-SSHCHACHA20: |
+    # CIS 1.6.5 - disable chacha20-poly1305 for SSH
+    cipher@SSH = -CHACHA20-POLY1305
+  NO-SSHETM: |
+    # CIS 1.6.6 - disable Encrypt-then-MAC for SSH
+    etm@SSH = DISABLE_ETM
+
+# Section 7.1 file permissions
+cis_system_files:
+  - { path: /etc/passwd,          mode: "0644", owner: root, group: root }
+  - { path: /etc/passwd-,         mode: "0644", owner: root, group: root }
+  - { path: /etc/group,           mode: "0644", owner: root, group: root }
+  - { path: /etc/group-,          mode: "0644", owner: root, group: root }
+  - { path: /etc/shadow,          mode: "0000", owner: root, group: root }
+  - { path: /etc/shadow-,         mode: "0000", owner: root, group: root }
+  - { path: /etc/gshadow,         mode: "0000", owner: root, group: root }
+  - { path: /etc/gshadow-,        mode: "0000", owner: root, group: root }
+  - { path: /etc/shells,          mode: "0644", owner: root, group: root }
+  - { path: /etc/security/opasswd, mode: "0600", owner: root, group: root }

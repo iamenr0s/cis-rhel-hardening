@@ -1,0 +1,423 @@
+---
+# =============================================================================
+# SECTION 1 - Initial setup
+# =============================================================================
+
+# --- 1.1.1.x Filesystem kernel modules ---------------------------------------
+- name: 1.1.1.x | Disable unused filesystem kernel modules
+  ansible.builtin.include_tasks: _kmod_disable.yml
+  vars:
+    _cis_kmod_ref: "1.1.1.x"
+    _cis_kmods: "{{ cis_fs_modules_disabled }}"
+  when: cis_fs_modules_disabled | length > 0
+
+# --- 1.1.2.x Partitions and mount options ------------------------------------
+- name: 1.1.2.x | Partition mount options
+  when: cis_partition_mount_options | bool
+  block:
+    - name: 1.1.2.2.x | Ensure /dev/shm has a hardened fstab entry
+      ansible.posix.mount:
+        path: /dev/shm
+        src: tmpfs
+        fstype: tmpfs
+        opts: defaults,nodev,nosuid,noexec
+        state: present
+      when:
+        - cis_dev_shm_fstab_entry | bool
+        - ansible_facts.mounts | selectattr('mount', 'equalto', '/dev/shm') | list | length > 0
+      register: _cis_devshm
+      notify: Remount /dev/shm
+
+    - name: 1.1.2.x | Read /etc/fstab
+      ansible.builtin.slurp:
+        src: /etc/fstab
+      register: _cis_fstab_raw
+
+    - name: 1.1.2.x | Parse /etc/fstab
+      ansible.builtin.set_fact:
+        _cis_fstab: >-
+          {{ (_cis_fstab_raw.content | b64decode).splitlines()
+             | reject('match', '^\s*(#|$)') | map('split') | list }}
+        _cis_mounted_paths: "{{ ansible_facts.mounts | map(attribute='mount') | list }}"
+
+    - name: 1.1.2.x | Report mount points that are not separate partitions
+      ansible.builtin.set_fact:
+        _cis_findings: "{{ _cis_findings + ['1.1.2.x ' ~ item.path ~ ' is not a separate partition (cannot be fixed automatically)'] }}"
+      loop: "{{ cis_partitions }}"
+      loop_control:
+        label: "{{ item.path }}"
+      when: item.path not in _cis_mounted_paths
+
+    - name: 1.1.2.x | Add nodev/nosuid/noexec options to existing fstab entries
+      ansible.posix.mount:
+        path: "{{ item.path }}"
+        src: "{{ _entry[0] }}"
+        fstype: "{{ _entry[2] }}"
+        opts: "{{ (_opts + (item.opts | reject('in', _opts) | list)) | join(',') }}"
+        dump: "{{ _entry[4] | default('0') }}"
+        passno: "{{ _entry[5] | default('0') }}"
+        state: present
+      vars:
+        _entry: "{{ _cis_fstab | selectattr('1', 'equalto', item.path) | first | default([]) }}"
+        _opts: "{{ (_entry[3] | default('defaults')).split(',') | reject('in', ['suid', 'dev', 'exec']) | list }}"
+      loop: "{{ cis_partitions }}"
+      loop_control:
+        label: "{{ item.path }}"
+      when:
+        - item.path in _cis_mounted_paths
+        - _entry | length >= 4
+      register: _cis_fstab_changes
+
+    - name: 1.1.2.x | Remount changed filesystems with the new options
+      ansible.builtin.command: mount -o remount {{ item.item.path | quote }}  # noqa command-instead-of-module no-handler
+      loop: "{{ _cis_fstab_changes.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.path }}"
+      when:
+        - cis_partition_remount | bool
+        - item is changed
+      changed_when: true
+
+# --- 1.2.x Package management -----------------------------------------------
+- name: 1.2.1.2 | Ensure gpgcheck is globally activated
+  community.general.ini_file:
+    path: /etc/dnf/dnf.conf
+    section: main
+    option: gpgcheck
+    value: "1"
+    no_extra_spaces: true
+    mode: "0644"
+  when: cis_dnf_gpgcheck | bool
+
+- name: 1.2.1.2 | Find repositories with gpgcheck disabled
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    grep -lEis '^\s*gpgcheck\s*=\s*(0|false|no)' /etc/yum.repos.d/*.repo || true
+  args:
+    executable: /bin/bash
+  register: _cis_nogpg_repos
+  changed_when: false
+  check_mode: false
+  when: cis_dnf_gpgcheck | bool
+
+- name: 1.2.1.2 | Report repositories with gpgcheck disabled (not changed automatically)
+  ansible.builtin.set_fact:
+    _cis_findings: "{{ _cis_findings + ['1.2.1.2 gpgcheck disabled in ' ~ item] }}"
+  loop: "{{ _cis_nogpg_repos.stdout_lines | default([]) }}"
+  when: cis_dnf_gpgcheck | bool
+
+- name: 1.2.1.3 | Ensure repo_gpgcheck is globally activated
+  community.general.ini_file:
+    path: /etc/dnf/dnf.conf
+    section: main
+    option: repo_gpgcheck
+    value: "1"
+    no_extra_spaces: true
+    mode: "0644"
+  when: cis_dnf_repo_gpgcheck | bool
+
+- name: 1.2.2.1 | Ensure updates are installed
+  ansible.builtin.dnf:
+    name: "*"
+    state: latest   # noqa package-latest
+  when: cis_apply_updates | bool
+  register: _cis_updates
+
+- name: 1.2.2.1 | Flag reboot after updates  # noqa no-handler
+  ansible.builtin.set_fact:
+    _cis_reboot_reasons: "{{ _cis_reboot_reasons + ['packages updated'] }}"
+  when: _cis_updates is changed
+
+# --- 1.3.1.x SELinux ---------------------------------------------------------
+- name: 1.3.1.x | SELinux
+  when: cis_selinux | bool
+  block:
+    - name: 1.3.1.1 | Ensure SELinux is installed
+      ansible.builtin.dnf:
+        name: [libselinux, policycoreutils, selinux-policy-targeted, python3-libselinux]
+        state: present
+
+    - name: 1.3.1.2 | Ensure SELinux is not disabled in the bootloader
+      ansible.builtin.command: grubby --update-kernel ALL --remove-args "selinux enforcing"
+      when: _cis_grubby_info.stdout is search('(selinux|enforcing)=0')
+      changed_when: true
+      notify: Flag reboot for kernel arguments
+
+    - name: 1.3.1.3-5 | Choose a safe SELinux mode
+      ansible.builtin.set_fact:
+        _cis_selinux_target: >-
+          {{ 'permissive' if (ansible_facts.selinux.status | default('disabled') == 'disabled'
+                              and cis_selinux_state == 'enforcing') else cis_selinux_state }}
+
+    - name: 1.3.1.3-5 | Ensure SELinux policy and mode
+      ansible.posix.selinux:
+        policy: "{{ cis_selinux_policy }}"
+        state: "{{ _cis_selinux_target }}"
+      register: _cis_selinux_result
+
+    - name: 1.3.1.x | Schedule a full relabel when SELinux was disabled
+      ansible.builtin.file:
+        path: /.autorelabel
+        state: touch
+        mode: "0644"
+        modification_time: preserve
+        access_time: preserve
+      when: ansible_facts.selinux.status | default('disabled') == 'disabled'
+
+    - name: 1.3.1.x | Record SELinux reboot and follow-up
+      ansible.builtin.set_fact:
+        _cis_reboot_reasons: "{{ _cis_reboot_reasons + ['SELinux mode/policy changed (relabel may run at boot)'] }}"
+        _cis_findings: >-
+          {{ _cis_findings + (['1.3.1.5 SELinux was disabled: set to permissive with relabel. Re-run the role after reboot to switch to enforcing.']
+                             if _cis_selinux_target != cis_selinux_state else []) }}
+      when: _cis_selinux_result.reboot_required | default(false) or _cis_selinux_target != cis_selinux_state
+
+    - name: 1.3.1.7 | Ensure mcstrans is not installed
+      ansible.builtin.dnf:
+        name: mcstrans
+        state: absent
+      when: cis_remove_mcstrans | bool
+
+    - name: 1.3.1.8 | Ensure SETroubleshoot is not installed
+      ansible.builtin.dnf:
+        name: setroubleshoot
+        state: absent
+      when: cis_remove_setroubleshoot | bool
+
+# --- 1.4.x Bootloader --------------------------------------------------------
+- name: 1.4.1 | Ensure a bootloader password is set
+  ansible.builtin.copy:
+    dest: /boot/grub2/user.cfg
+    content: "GRUB2_PASSWORD={{ cis_grub_password_hash }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: cis_grub_password_hash | length > 0
+
+- name: 1.4.1 | Report missing bootloader password
+  ansible.builtin.set_fact:
+    _cis_findings: "{{ _cis_findings + ['1.4.1 No bootloader password set (cis_grub_password_hash is empty)'] }}"
+  when: cis_grub_password_hash | length == 0
+
+- name: 1.4.2 | Check bootloader config files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/boot/grub2/grub.cfg, /boot/grub2/grubenv, /boot/grub2/user.cfg]
+  register: _cis_grub_files
+  when: cis_grub_config_permissions | bool
+
+- name: 1.4.2 | Ensure access to bootloader config is restricted
+  ansible.builtin.file:
+    path: "{{ item.item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ _cis_grub_files.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - cis_grub_config_permissions | bool
+    - item.stat.exists | default(false)
+
+# --- 1.5.x Additional process hardening --------------------------------------
+- name: 1.5.x | Kernel hardening parameters
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/60-cis-kernel.conf
+    state: present
+    reload: true
+  loop:
+    - { name: kernel.randomize_va_space, value: "2", enabled: "{{ cis_aslr }}" }          # 1.5.1
+    - { name: kernel.yama.ptrace_scope, value: "1", enabled: "{{ cis_ptrace_scope }}" }    # 1.5.2
+    - { name: fs.suid_dumpable, value: "0", enabled: "{{ cis_core_dumps_restricted }}" }
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.enabled | bool
+
+- name: 1.5.3/1.5.4 | Restrict core dumps
+  when: cis_core_dumps_restricted | bool
+  block:
+    - name: 1.5.3 | Ensure coredump.conf.d exists
+      ansible.builtin.file:
+        path: /etc/systemd/coredump.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: 1.5.3/1.5.4 | Disable core dump storage and backtraces
+      ansible.builtin.copy:
+        dest: /etc/systemd/coredump.conf.d/60-cis.conf
+        content: |
+          # Managed by Ansible (rhel_cis) - CIS 1.5.3 / 1.5.4
+          [Coredump]
+          Storage=none
+          ProcessSizeMax=0
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: 1.5.x | Set hard core limit to 0
+      ansible.builtin.copy:
+        dest: /etc/security/limits.d/60-cis-core.conf
+        content: |
+          # Managed by Ansible (rhel_cis)
+          *     hard   core    0
+        owner: root
+        group: root
+        mode: "0644"
+
+- name: 1.5.5 | Ensure prelink is not installed (undo prelinking first)
+  when:
+    - cis_remove_prelink | bool
+    - "'prelink' in ansible_facts.packages"
+  block:
+    - name: 1.5.5 | Restore binaries to their original state
+      ansible.builtin.command: prelink -ua
+      changed_when: true
+
+    - name: 1.5.5 | Remove prelink
+      ansible.builtin.dnf:
+        name: prelink
+        state: absent
+
+- name: 1.5.6 | Ensure automatic error reporting (abrt) is not enabled
+  ansible.builtin.systemd_service:
+    name: abrtd.service
+    state: stopped
+    enabled: false
+    masked: true
+  when:
+    - cis_disable_abrt | bool
+    - "'abrtd.service' in _cis_unit_files"
+
+# --- 1.6.x Crypto policy -----------------------------------------------------
+- name: 1.6.x | System-wide crypto policy
+  when: cis_crypto_policy | bool
+  block:
+    - name: 1.6.1 | Refuse the LEGACY base policy
+      ansible.builtin.assert:
+        that: cis_crypto_policy_base != 'LEGACY'
+        fail_msg: "cis_crypto_policy_base must not be LEGACY (CIS 1.6.1)."
+        quiet: true
+
+    - name: 1.6.2-1.6.6 | Install crypto policy sub-policy modules
+      ansible.builtin.copy:
+        dest: "/etc/crypto-policies/policies/modules/{{ item }}.pmod"
+        content: "{{ cis_crypto_pmod_content[item] }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ _cis_crypto_subpolicies }}"
+      when: item in cis_crypto_pmod_content
+
+    - name: 1.6.x | Read the current crypto policy
+      ansible.builtin.command: update-crypto-policies --show
+      register: _cis_crypto_current
+      changed_when: false
+      check_mode: false
+
+    - name: 1.6.x | Set the crypto policy
+      ansible.builtin.command: update-crypto-policies --set {{ _cis_crypto_wanted | quote }}
+      vars:
+        _cis_crypto_wanted: "{{ ([cis_crypto_policy_base] + _cis_crypto_subpolicies) | join(':') }}"
+      when: _cis_crypto_current.stdout | trim != _cis_crypto_wanted
+      changed_when: true
+      notify:
+        - Restart sshd
+        - Flag reboot for crypto policy
+
+# --- 1.7.x Banners -----------------------------------------------------------
+- name: 1.7.x | Configure warning banners
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    content: "{{ cis_banner_text }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ['/etc/issue', '/etc/issue.net'] + (['/etc/motd'] if (cis_manage_motd | bool) else []) }}"
+  when: cis_banners | bool
+
+# --- 1.8.x GNOME Display Manager --------------------------------------------
+- name: 1.8.1 | Ensure GNOME Display Manager is removed
+  ansible.builtin.dnf:
+    name: gdm
+    state: absent
+  when:
+    - cis_remove_gdm | bool
+    - "'gdm' in ansible_facts.packages"
+  register: _cis_gdm_removed
+
+- name: 1.8.x | Configure GDM
+  when:
+    - "'gdm' in ansible_facts.packages"
+    - _cis_gdm_removed is not changed
+  block:
+    - name: 1.8.x | Ensure dconf profiles exist
+      ansible.builtin.copy:
+        dest: "/etc/dconf/profile/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: gdm
+          content: |
+            user-db:user
+            system-db:gdm
+            file-db:/usr/share/gdm/greeter-dconf-defaults
+        - name: user
+          content: |
+            user-db:user
+            system-db:local
+      loop_control:
+        label: "{{ item.name }}"
+      notify: Update dconf
+
+    - name: 1.8.x | Ensure dconf directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/dconf/db/gdm.d
+        - /etc/dconf/db/gdm.d/locks
+        - /etc/dconf/db/local.d
+        - /etc/dconf/db/local.d/locks
+
+    - name: 1.8.2/1.8.3 | Login banner and user list
+      ansible.builtin.template:
+        src: gdm-login-screen.j2
+        dest: /etc/dconf/db/gdm.d/01-cis-login-screen
+        owner: root
+        group: root
+        mode: "0644"
+      when: (cis_gdm_banner | bool) or (cis_gdm_disable_user_list | bool)
+      notify: Update dconf
+
+    - name: 1.8.4-1.8.9 | Screen lock and media settings, and their locks
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - { src: gdm-local-settings.j2, dest: /etc/dconf/db/local.d/00-cis }
+        - { src: gdm-local-locks.j2,    dest: /etc/dconf/db/local.d/locks/00-cis }
+      loop_control:
+        label: "{{ item.dest }}"
+      notify: Update dconf
+
+    - name: 1.8.10 | Ensure XDMCP is not enabled
+      community.general.ini_file:
+        path: /etc/gdm/custom.conf
+        section: xdmcp
+        option: Enable
+        state: absent
+        mode: "0644"
+      when: cis_gdm_disable_xdmcp | bool

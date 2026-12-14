@@ -1,0 +1,131 @@
+---
+# =============================================================================
+#  image_compose - build a base OS image with RHEL image builder
+#
+#  Runs on the IMAGE BUILDER HOST (inventory group: image_builder).
+#  Produces a bootable qcow2 with the CIS partition layout. Hardening, scoring
+#  and conversion to other formats happen in the next roles of image_build.yml.
+# =============================================================================
+
+# --- Identity ----------------------------------------------------------------
+image_name: el-cis
+image_version: "1.0.0"
+# Unique id for this build; used for file names, the test VM and the template.
+image_build_id: "{{ image_name }}-{{ image_version }}-{{ ansible_facts.date_time.iso8601_basic_short | lower }}"
+
+# --- What to build ------------------------------------------------------------
+# Target platform. Picks packages, services and output formats from
+# image_target_profiles below. Add your own profiles there.
+image_target: ovirt
+
+# OS release to build. Empty = same as the build host.
+# Image builder can build OLDER major versions than the host (RHEL 10 host ->
+# RHEL 9/8 images) but not newer ones, and only the same distribution
+# (no Rocky/Alma images on a RHEL host). Format depends on the backend, e.g.
+# "rhel-9.6" or "rhel-96" for composer-cli, "rhel-9.6" for image-builder.
+# Check with `composer-cli distros list` / `image-builder list`.
+image_distro: ""
+
+# --- Image builder backend ------------------------------------------------------
+# composer-cli : osbuild-composer service + composer-cli (EL8, EL9, EL10)
+# image-builder: the image-builder command (EL10)
+# auto         : composer-cli if it is installed, else image-builder on EL10,
+#                else composer-cli
+image_builder_backend: auto
+image_builder_install: true          # install the backend packages if missing
+image_work_dir: /var/lib/cis-image-build
+image_compose_timeout: 5400          # seconds
+image_compose_poll_interval: 30
+image_compose_delete_after_download: true   # composer-cli: delete the compose from the queue
+
+# --- Disk layout (CIS 1.1.2.x separate partitions) ------------------------------
+# Image builder creates these as LVM logical volumes. The rhel_cis role then
+# sets nodev/nosuid/noexec on them. Sizes are minimums.
+image_disk_size_gib: 24
+image_filesystems:
+  - { mountpoint: /,              minsize: "8 GiB" }
+  - { mountpoint: /home,          minsize: "1 GiB" }
+  - { mountpoint: /tmp,           minsize: "2 GiB" }
+  - { mountpoint: /var,           minsize: "4 GiB" }
+  - { mountpoint: /var/tmp,       minsize: "1 GiB" }
+  - { mountpoint: /var/log,       minsize: "2 GiB" }
+  - { mountpoint: /var/log/audit, minsize: "2 GiB" }
+# Older image builder versions only accept a byte count under the key "size"
+# (RHEL 8 documentation). Set to "size" there and give sizes in bytes.
+image_filesystem_size_key: minsize
+
+# --- Contents -----------------------------------------------------------------
+# Packages every image gets (on top of the target profile's packages).
+# python3 is needed to run Ansible against the test VM.
+image_packages:
+  - openssh-server
+  - sudo
+  - chrony
+  - firewalld
+  - audit
+  - rsyslog
+  - aide
+  - cronie
+  - policycoreutils-python-utils
+  - python3
+  - python3-libselinux
+image_packages_extra: []
+image_timezone: UTC
+image_ntp_servers: []
+image_locale: en_US.UTF-8
+image_keyboard: us
+# Kernel arguments (CIS 6.3.1.2 / 6.3.1.3 - auditing for early processes).
+image_kernel_append: "audit=1 audit_backlog_limit=8192"
+image_services_enabled: [sshd, chronyd, firewalld, auditd, rsyslog, crond]
+image_services_disabled: []
+
+# Also let image builder apply the SCAP Security Guide CIS remediation at
+# build time (in addition to the rhel_cis role). Off by default: the role is
+# the source of truth, and two remediation engines can fight over the same
+# files. Profile id: cis, cis_server_l1, cis_workstation_l1, cis_workstation_l2.
+image_openscap_remediation: false
+image_openscap_profile: cis_server_l1
+
+# --- Target profiles ----------------------------------------------------------
+# Every target is composed as qcow2 (so it can be booted, hardened and scored
+# in the test VM) and then converted to the formats in output_formats.
+#   packages / services : added to the blueprint
+#   output_formats      : qcow2, raw, vmdk, vhdx, vhd (see image_publish)
+#   publish             : ovirt or none
+image_target_profiles:
+  ovirt:
+    description: oVirt / RHV / OLVM (KVM) template
+    packages: [qemu-guest-agent, cloud-init, cloud-utils-growpart]
+    services: [qemu-guest-agent, cloud-init]
+    output_formats: [qcow2]
+    publish: ovirt
+  kvm:
+    description: Plain KVM / libvirt
+    packages: [qemu-guest-agent, cloud-init, cloud-utils-growpart]
+    services: [qemu-guest-agent, cloud-init]
+    output_formats: [qcow2]
+    publish: none
+  openstack:
+    description: OpenStack Glance image
+    packages: [qemu-guest-agent, cloud-init, cloud-utils-growpart]
+    services: [qemu-guest-agent, cloud-init]
+    output_formats: [qcow2, raw]
+    publish: none
+  vmware:
+    description: VMware vSphere (streamOptimized VMDK)
+    packages: [open-vm-tools, cloud-init, cloud-utils-growpart]
+    services: [vmtoolsd, cloud-init]
+    output_formats: [vmdk]
+    publish: none
+  hyperv:
+    description: Microsoft Hyper-V (dynamic VHDX)
+    packages: [hyperv-daemons, cloud-init, cloud-utils-growpart]
+    services: [cloud-init]
+    output_formats: [vhdx]
+    publish: none
+  raw:
+    description: Raw disk image (bare metal / dd)
+    packages: [cloud-init, cloud-utils-growpart]
+    services: [cloud-init]
+    output_formats: [raw]
+    publish: none

@@ -1,0 +1,37 @@
+---
+# Expects the facts set by the last play of image_build.yml: _image_ok,
+# _vm_finalized, _image_passed, _image_scan, _image_score and _image_os.
+
+- name: Create the report directory
+  ansible.builtin.file:
+    path: "{{ image_report_dir }}"
+    state: directory
+    mode: "0750"
+  delegate_to: localhost
+  become: false
+
+- name: Write the build report
+  ansible.builtin.template:
+    src: build-report.{{ item }}.j2
+    dest: "{{ image_report_dir }}/build-report.{{ item }}"
+    mode: "0640"
+  loop: [md, json]
+  delegate_to: localhost
+  become: false
+
+- name: Build result
+  ansible.builtin.debug:
+    msg:
+      - "Build    : {{ _image_build_id }} ({{ image_target }}, {{ _image_os }})"
+      - "Score    : {{ _image_score }} (minimum {{ image_report_min_score }}) - {{ 'PASS' if (_image_passed | bool) else 'FAIL' }}"
+      - "Outputs  : {{ (image_outputs | default([])) | map('first') | list }}"
+      - "oVirt    : {{ image_ovirt_template | default('not published') }}"
+      - "Report   : {{ image_report_dir }}/build-report.md"
+
+- name: Fail the run when the image did not pass
+  ansible.builtin.fail:
+    msg: >-
+      The image was not published: {{ 'CIS score ' ~ _image_score ~ ' is below the minimum'
+      if (_vm_finalized | bool or _image_scan | length > 0) else 'hardening or scanning failed in the test VM' }}.
+      See {{ image_report_dir }}/.
+  when: not (_image_ok | bool)

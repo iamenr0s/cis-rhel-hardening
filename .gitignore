@@ -1,0 +1,6 @@
+reports/*
+!reports/.gitkeep
+inventory/hosts.ini
+*.retry
+vault.yml
+.build-keys/

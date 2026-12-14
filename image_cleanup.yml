@@ -1,0 +1,18 @@
+---
+# Remove a test VM left behind by an interrupted image build:
+#   ansible-playbook image_cleanup.yml --limit builder01 -e image_test_vm_name=cisbuild-<build id>
+- name: Remove a leftover image build VM
+  hosts: image_builder
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Check a VM name was given
+      ansible.builtin.assert:
+        that: image_test_vm_name is defined and image_test_vm_name is match('^cisbuild-')
+        fail_msg: "Pass -e image_test_vm_name=cisbuild-<build id> (see: virsh list --all)."
+        quiet: true
+
+    - name: Remove the VM and its disk
+      ansible.builtin.include_role:
+        name: image_test_vm
+        tasks_from: cleanup

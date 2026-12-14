@@ -1,0 +1,180 @@
+---
+# =============================================================================
+# Lightweight audit of the ENABLED controls with goss.
+# Generates a gossfile from the same toggles used for remediation, so the
+# audit checks exactly what this role is configured to enforce.
+# =============================================================================
+
+- name: Audit | Check whether goss is installed
+  ansible.builtin.stat:
+    path: "{{ cis_goss_path }}"
+  register: _cis_goss_stat
+  check_mode: false
+
+- name: Audit | Copy goss from the controller (air-gapped installs)
+  ansible.builtin.copy:
+    src: "{{ cis_goss_local_binary }}"
+    dest: "{{ cis_goss_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - not _cis_goss_stat.stat.exists
+    - cis_goss_local_binary | length > 0
+  check_mode: false
+
+- name: Audit | Download goss {{ cis_goss_version }}
+  ansible.builtin.get_url:
+    url: "{{ cis_goss_url | trim }}"
+    checksum: "{{ cis_goss_checksum | trim }}"
+    dest: "{{ cis_goss_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - not _cis_goss_stat.stat.exists
+    - cis_goss_local_binary | length == 0
+    - cis_goss_install | bool
+  register: _cis_goss_download
+  ignore_errors: true   # noqa ignore-errors - falls back to check mode below
+  check_mode: false
+
+- name: Audit | Re-check goss
+  ansible.builtin.stat:
+    path: "{{ cis_goss_path }}"
+  register: _cis_goss_stat
+  check_mode: false
+
+# --- goss audit --------------------------------------------------------------
+- name: Audit | Run goss
+  when: _cis_goss_stat.stat.exists
+  block:
+    - name: Audit | Collect facts the gossfile needs
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: >-
+        {{ ['/proc/sys/net/ipv6', '/boot/grub2/grub.cfg', '/boot/grub2/grubenv', '/boot/grub2/user.cfg']
+           + (cis_system_files | map(attribute='path') | list) }}
+      register: _cis_audit_paths
+      check_mode: false
+
+    - name: Audit | Prepare facts for the gossfile
+      ansible.builtin.set_fact:
+        _cis_audit_exists: >-
+          {{ _cis_audit_paths.results | selectattr('stat.exists') | map(attribute='item') | list }}
+        _cis_audit_mounts: "{{ ansible_facts.mounts | map(attribute='mount') | list }}"
+
+    - name: Audit | Create the goss work directory
+      ansible.builtin.file:
+        path: "{{ cis_goss_workdir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      check_mode: false
+
+    - name: Audit | Render the gossfile for the enabled controls
+      ansible.builtin.template:
+        src: goss-cis.yml.j2
+        dest: "{{ cis_goss_workdir }}/cis.goss.yml"
+        owner: root
+        group: root
+        mode: "0600"
+      check_mode: false
+
+    - name: Audit | Validate the gossfile syntax
+      ansible.builtin.command: "{{ cis_goss_path }} -g {{ cis_goss_workdir }}/cis.goss.yml render"
+      changed_when: false
+      check_mode: false
+
+    - name: Audit | Run goss validate
+      ansible.builtin.command: >-
+        {{ cis_goss_path }} -g {{ cis_goss_workdir }}/cis.goss.yml validate
+        --format json --no-color --max-concurrent 4
+      register: _cis_goss_run
+      changed_when: false
+      failed_when: _cis_goss_run.rc not in [0, 1]
+      check_mode: false
+
+    - name: Audit | Parse the goss results
+      ansible.builtin.set_fact:
+        _cis_goss_json: "{{ _cis_goss_run.stdout | from_json }}"
+
+    - name: Audit | Ensure the report directory exists on the controller
+      ansible.builtin.file:
+        path: "{{ cis_audit_report_dir }}"
+        state: directory
+        mode: "0750"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      check_mode: false
+
+    - name: Audit | Save the JSON report on the controller
+      ansible.builtin.copy:
+        content: "{{ _cis_goss_json | to_nice_json }}"
+        dest: "{{ cis_audit_report_dir }}/{{ inventory_hostname }}-cis-goss-{{ ansible_facts.date_time.iso8601_basic_short }}.json"
+        mode: "0640"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+
+    - name: Audit | Summary
+      ansible.builtin.debug:
+        msg:
+          - "goss: {{ _cis_goss_json.summary['summary-line'] | default('') }}"
+          - "Profile: CIS L{{ cis_level }} {{ cis_profile }} (enabled controls only)"
+          - "Report: {{ cis_audit_report_dir }}/{{ inventory_hostname }}-cis-goss-*.json"
+
+    - name: Audit | Failed checks
+      ansible.builtin.debug:
+        msg: >-
+          {{ _cis_goss_json.results | selectattr('result', 'equalto', 1)
+             | map(attribute='summary-line') | list }}
+      when: (_cis_goss_json.summary['failed-count'] | default(0) | int) > 0
+
+    - name: Audit | Fail when checks failed and cis_audit_fail_on_findings is set
+      ansible.builtin.fail:
+        msg: "{{ _cis_goss_json.summary['failed-count'] }} CIS audit checks failed on {{ inventory_hostname }}."
+      when:
+        - cis_audit_fail_on_findings | bool
+        - (_cis_goss_json.summary['failed-count'] | default(0) | int) > 0
+
+# --- fallback: check-mode drift run -----------------------------------------
+- name: Audit | Fallback - goss unavailable, re-running remediation in check mode
+  when:
+    - not _cis_goss_stat.stat.exists
+    - cis_audit_fallback_check_mode | bool
+  block:
+    - name: Audit | Explain the fallback
+      ansible.builtin.debug:
+        msg: >-
+          goss is not available on {{ inventory_hostname }}. Running the remediation
+          tasks in check mode instead: every task reported as 'changed' is a control
+          that is NOT compliant. Nothing will be modified.
+
+    - name: Audit | Check-mode drift run
+      ansible.builtin.include_tasks:
+        file: "{{ _cis_audit_section.file }}"
+        apply:
+          check_mode: true
+          diff: true
+      loop:
+        - { file: section1_initial_setup.yml, enabled: "{{ cis_section1_initial_setup }}" }
+        - { file: section2_services.yml,      enabled: "{{ cis_section2_services }}" }
+        - { file: section3_network.yml,       enabled: "{{ cis_section3_network }}" }
+        - { file: section4_firewall.yml,      enabled: "{{ cis_section4_firewall }}" }
+        - { file: section5_access.yml,        enabled: "{{ cis_section5_access }}" }
+        - { file: section6_logging.yml,       enabled: "{{ cis_section6_logging }}" }
+        - { file: section7_maintenance.yml,   enabled: "{{ cis_section7_maintenance }}" }
+      loop_control:
+        loop_var: _cis_audit_section
+        label: "{{ _cis_audit_section.file }}"
+      when: _cis_audit_section.enabled | bool
+
+- name: Audit | No audit backend available
+  ansible.builtin.debug:
+    msg: "goss is not available and cis_audit_fallback_check_mode is false - no audit was run."
+  when:
+    - not _cis_goss_stat.stat.exists
+    - not (cis_audit_fallback_check_mode | bool)

@@ -1,0 +1,12 @@
+---
+profile: production
+offline: true
+skip_list:
+  # Variables use the short cis_ prefix on purpose (user-facing toggles).
+  - var-naming[no-role-prefix]
+  # Aligned flow mappings in defaults are easier to scan.
+  - yaml[commas]
+  - yaml[braces]
+  - yaml[line-length]
+exclude_paths:
+  - reports/

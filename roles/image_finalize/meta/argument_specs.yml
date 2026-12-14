@@ -1,0 +1,25 @@
+---
+argument_specs:
+  main:
+    short_description: Generalise the hardened test VM and power it off
+    description:
+      - Every option has a default, explained in defaults/main.yml.
+    options:
+      image_finalize_remove_scan_tools:
+        description: Remove OpenSCAP and its content from the image.
+        type: bool
+      image_finalize_aide_firstboot:
+        description: Build the AIDE database on the first boot of each new VM.
+        type: bool
+      image_finalize_release_file:
+        description: File in the image that records the build details.
+        type: str
+      image_finalize_benchmark:
+        description: Benchmark name written to the release file.
+        type: str
+      image_finalize_build_user:
+        description: Temporary build account to delete. It must match image_build_user.
+        type: str
+      image_finalize_fstrim:
+        description: Trim free space so the exported image is smaller.
+        type: bool

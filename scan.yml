@@ -1,0 +1,17 @@
+---
+# =============================================================================
+#  scan.yml - score hosts against the CIS benchmark with OpenSCAP (read-only)
+#
+#    ansible-playbook scan.yml                       # cis_level/cis_profile from group_vars
+#    ansible-playbook scan.yml -e cis_level=2
+#    ansible-playbook scan.yml -e cis_scan_min_score=90 -e cis_scan_fail_below=true
+#
+#  Installs openscap-scanner + scap-security-guide on the hosts if missing.
+#  Reports: reports/<host>/cis-scan-summary.json and cis-scan-report.html
+# =============================================================================
+- name: Score hosts against the CIS benchmark
+  hosts: "{{ cis_target_hosts | default('cis_hardening') }}"
+  become: true
+  gather_facts: true
+  roles:
+    - role: cis_scan

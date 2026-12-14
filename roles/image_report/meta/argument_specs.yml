@@ -1,0 +1,13 @@
+---
+argument_specs:
+  main:
+    short_description: Write the image build report and fail the run if the image did not pass
+    description:
+      - Every option has a default, explained in defaults/main.yml.
+    options:
+      image_report_dir:
+        description: Directory on the controller for the build report.
+        type: str
+      image_report_min_score:
+        description: Minimum score shown in the result. The gate itself is applied by cis_scan.
+        type: float

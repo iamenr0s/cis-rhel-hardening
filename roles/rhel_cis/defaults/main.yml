@@ -1,0 +1,470 @@
+---
+# =============================================================================
+#  rhel_cis - role defaults
+#
+#  Targets (picked automatically from the host's major version):
+#    EL8  -> CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0
+#    EL9  -> CIS Red Hat Enterprise Linux 9 Benchmark v2.0.0
+#    EL10 -> CIS Red Hat Enterprise Linux 10 Benchmark v1.0.1
+#  on RHEL, AlmaLinux, Rocky Linux and CentOS Stream.
+#
+#  Per-version differences (benchmark name, crypto sub-policy syntax,
+#  minimum ansible-core...) live in vars/main.yml -> cis_os_matrix.
+#  Every setting below applies to all three versions unless it says otherwise.
+#
+#  !!! THIS ROLE CHANGES THE TARGET SYSTEM. TEST IN NON-PRODUCTION FIRST. !!!
+#
+#  How the toggles work
+#  --------------------
+#  1. Pick a profile with `cis_level` (1 or 2) and `cis_profile`
+#     (server or workstation).
+#  2. Every control below defaults to a profile expression such as
+#     "{{ cis_l1 }}" or "{{ cis_l2_server }}". Those helpers are computed in
+#     vars/main.yml from cis_level/cis_profile, so the profile you pick
+#     switches the right controls on automatically.
+#  3. To force a single control on or off regardless of profile, override it
+#     with a literal true/false in group_vars/host_vars or with -e.
+#
+#  Profile helpers (read-only, defined in vars/main.yml):
+#    cis_l1               Level 1, both profiles (always true)
+#    cis_l1_server        Level 1 Server only (not part of Workstation)
+#    cis_l1_server_l2_ws  Level 1 for Server, Level 2 for Workstation
+#    cis_l2               Level 2, both profiles
+#    cis_l2_server        Level 2 Server only
+#
+#  CIS section references use the RHEL 9 v2.0.0 numbering. RHEL 8 v4.0.0 uses
+#  the same layout; RHEL 10 v1.0.1 is close but some numbers shift. Level and
+#  profile assignments follow the benchmarks as closely as possible; verify
+#  them against your licensed copies before relying on them for an audit.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Profile selection
+# -----------------------------------------------------------------------------
+cis_level: 1                 # 1 or 2 (Level 2 includes everything in Level 1)
+cis_profile: server          # server | workstation
+
+# -----------------------------------------------------------------------------
+# Run mode and safety
+# -----------------------------------------------------------------------------
+# Must be set to true to make changes. Check mode (--check) and audit-only runs
+# do not need it. Set it only after you have tested on non-production hosts.
+cis_accept_risk: false
+
+cis_remediate: true          # run the remediation tasks
+cis_run_audit: false         # run the goss audit after remediation (see audit.yml)
+
+# Reboot automatically at the end when a change needs one (kernel args,
+# SELinux mode, crypto policy, auditd immutable rules). Off by default.
+cis_allow_reboot: false
+cis_reboot_timeout: 900
+
+# Abort if the account Ansible connects as would be locked out by the SSH
+# settings below (root login disabled / AllowGroups). Keep this on.
+cis_lockout_protection: true
+
+# Major versions the role will run on (keys of cis_os_matrix in vars/main.yml).
+cis_supported_versions: ["8", "9", "10"]
+
+# Distributions the role will run on (ansible_facts.distribution values).
+cis_supported_distributions:
+  - RedHat
+  - AlmaLinux
+  - Rocky
+  - CentOS
+
+# Turn whole sections off.
+cis_section1_initial_setup: true
+cis_section2_services: true
+cis_section3_network: true
+cis_section4_firewall: true
+cis_section5_access: true
+cis_section6_logging: true
+cis_section7_maintenance: true
+
+# =============================================================================
+# SECTION 1 - Initial setup
+# =============================================================================
+
+# 1.1.1.x  Disable unused filesystem kernel modules
+cis_disable_fs_modules_l1: "{{ cis_l1 }}"
+cis_fs_modules_l1: [cramfs, freevxfs, hfs, hfsplus, jffs2]
+# squashfs/udf are Level 2. NOTE: some cloud platforms (e.g. Azure) need udf
+# for provisioning media, and squashfs is used by some appliances/livecd tooling.
+cis_disable_fs_modules_l2: "{{ cis_l2 }}"
+cis_fs_modules_l2: [squashfs, udf]
+# usb-storage: L1 Server / L2 Workstation. Blocks USB mass-storage devices.
+cis_disable_usb_storage: "{{ cis_l1_server_l2_ws }}"
+# overlay: a CIS RHEL 10 control (1.1.1.6). Disabling it BREAKS podman, docker,
+# containerd, Kubernetes and toolbox. Off by default; enable only on hosts that
+# never run containers. Applies to every version if you turn it on.
+cis_disable_overlay: false
+
+# 1.1.2.x  Mount options on separate partitions.
+# The role never creates or resizes partitions. For each mount point that
+# already exists as a separate mount, it adds the options to /etc/fstab.
+# Mount points that are not separate partitions are reported as findings.
+cis_partition_mount_options: "{{ cis_l1 }}"
+# Remount immediately after changing fstab (otherwise effective after reboot).
+# noexec on /tmp or /var/tmp can break installers and some applications.
+cis_partition_remount: true
+cis_partitions:
+  - { path: /tmp,           opts: [nodev, nosuid, noexec] }
+  - { path: /dev/shm,       opts: [nodev, nosuid, noexec] }
+  - { path: /home,          opts: [nodev, nosuid] }
+  - { path: /var,           opts: [nodev, nosuid] }
+  - { path: /var/tmp,       opts: [nodev, nosuid, noexec] }
+  - { path: /var/log,       opts: [nodev, nosuid, noexec] }
+  - { path: /var/log/audit, opts: [nodev, nosuid, noexec] }
+# Add a hardened tmpfs /dev/shm line to fstab if none exists.
+cis_dev_shm_fstab_entry: "{{ cis_l1 }}"
+
+# 1.2.1.x  Package manager GPG checking
+cis_dnf_gpgcheck: "{{ cis_l1 }}"
+# repo_gpgcheck (metadata signing) breaks many third-party, mirror and
+# Satellite/content-view repos that do not sign metadata. Off by default.
+cis_dnf_repo_gpgcheck: false
+# 1.2.2.1  Install all updates. Disruptive: changes package versions.
+cis_apply_updates: false
+
+# 1.3.1.x  SELinux
+cis_selinux: "{{ cis_l1 }}"
+cis_selinux_policy: targeted
+# L1 allows enforcing or permissive; L2 requires enforcing.
+# If SELinux is currently DISABLED, a full filesystem relabel and reboot are
+# needed (the role schedules /.autorelabel). That reboot can take a long time.
+cis_selinux_state: enforcing
+cis_remove_mcstrans: "{{ cis_l1 }}"
+cis_remove_setroubleshoot: "{{ cis_l1_server_l2_ws }}"
+
+# 1.4.x  Bootloader
+# 1.4.1 Bootloader password. Supply a hash from `grub2-mkpasswd-pbkdf2`
+# (grub.pbkdf2.sha512.10000....). Empty = control skipped and reported.
+# Store it in Ansible Vault. A bootloader password blocks unattended
+# single-user recovery at the console.
+cis_grub_password_hash: ""
+cis_grub_config_permissions: "{{ cis_l1 }}"
+
+# 1.5.x  Additional process hardening
+cis_aslr: "{{ cis_l1 }}"
+cis_ptrace_scope: "{{ cis_l1 }}"
+cis_core_dumps_restricted: "{{ cis_l1 }}"
+cis_remove_prelink: "{{ cis_l1 }}"
+cis_disable_abrt: "{{ cis_l1 }}"
+
+# 1.6.x  System-wide crypto policy
+# Builds DEFAULT:<subpolicies>. Clients/servers that still need SHA-1
+# signatures, CBC ciphers or ChaCha20 for SSH will stop connecting.
+# Takes full effect after a reboot.
+cis_crypto_policy: "{{ cis_l1 }}"
+cis_crypto_policy_base: DEFAULT       # never LEGACY (1.6.1)
+# NO-SSHETM needs a crypto-policies package that knows the etm@SSH keyword
+# (recent EL8/EL9 minor releases, all EL10). Where the installed package does
+# not support it, the role skips that sub-policy and reports a finding.
+cis_crypto_subpolicies:
+  - NO-SHA1          # 1.6.2
+  - NO-WEAKMAC       # 1.6.3
+  - NO-SSHCBC        # 1.6.4
+  - NO-SSHCHACHA20   # 1.6.5  (Terrapin mitigation)
+  - NO-SSHETM        # 1.6.6  (Terrapin mitigation)
+
+# 1.7.x  Warning banners
+cis_banners: "{{ cis_l1 }}"
+cis_manage_motd: true
+cis_banner_text: |
+  Authorized users only. All activity may be monitored and reported.
+
+# 1.8.x  GNOME Display Manager (only applied where gdm is installed)
+cis_remove_gdm: "{{ cis_l2_server }}"           # 1.8.1 - removes the GUI
+cis_gdm_banner: "{{ cis_l1 }}"                  # 1.8.2
+cis_gdm_disable_user_list: "{{ cis_l1 }}"       # 1.8.3
+cis_gdm_screen_lock: "{{ cis_l1 }}"             # 1.8.4/1.8.5
+cis_gdm_idle_delay: 900                         # seconds (max 900)
+cis_gdm_lock_delay: 5                           # seconds (max 5)
+cis_gdm_disable_automount: "{{ cis_l1_server_l2_ws }}"  # 1.8.6/1.8.7
+cis_gdm_autorun_never: "{{ cis_l1 }}"           # 1.8.8/1.8.9
+cis_gdm_disable_xdmcp: "{{ cis_l1 }}"           # 1.8.10
+
+# =============================================================================
+# SECTION 2 - Services
+# =============================================================================
+
+# 2.1.x  Server services that should not be in use.
+# action:  mask   -> stop, disable and mask the units (package stays installed)
+#          remove -> dnf remove the packages (may also remove dependants!)
+cis_unneeded_services_manage: true
+cis_unneeded_service_action: mask
+# Put ids from the list below here to keep them (e.g. web-server on a web host,
+# nfs-server on a file server, rpcbind on NFSv3 clients).
+cis_services_required: []
+cis_unneeded_services:
+  - { id: autofs,        level: l1_server_l2_ws, units: [autofs.service], packages: [autofs] }
+  - { id: avahi,         level: l1_server_l2_ws, units: [avahi-daemon.socket, avahi-daemon.service], packages: [avahi] }
+  - { id: dhcp-server,   level: l1, units: [dhcpd.service, dhcpd6.service], packages: [dhcp-server] }
+  - { id: dns-server,    level: l1, units: [named.service], packages: [bind] }
+  - { id: dnsmasq,       level: l1, units: [dnsmasq.service], packages: [dnsmasq] }
+  - { id: samba,         level: l1, units: [smb.service], packages: [samba] }
+  - { id: ftp-server,    level: l1, units: [vsftpd.service], packages: [vsftpd] }
+  - { id: mail-imap-pop, level: l1, units: [dovecot.socket, dovecot.service, cyrus-imapd.service], packages: [dovecot, cyrus-imapd] }
+  # nfs-utils is also the NFS *client*, so it is never removed, only masked.
+  - { id: nfs-server,    level: l1, units: [nfs-server.service], packages: [] }
+  - { id: nis-server,    level: l1, units: [ypserv.service], packages: [ypserv] }
+  - { id: print-server,  level: l1_server_l2_ws, units: [cups.socket, cups.service], packages: [cups] }
+  # rpcbind is required by NFSv3 clients/servers. Add to cis_services_required if used.
+  - { id: rpcbind,       level: l1, units: [rpcbind.socket, rpcbind.service], packages: [] }
+  - { id: rsync-daemon,  level: l1, units: [rsyncd.socket, rsyncd.service], packages: [rsync-daemon] }
+  - { id: snmp,          level: l1, units: [snmpd.service], packages: [net-snmp] }
+  - { id: telnet-server, level: l1, units: [telnet.socket], packages: [telnet-server] }
+  - { id: tftp-server,   level: l1, units: [tftp.socket, tftp.service], packages: [tftp-server] }
+  - { id: web-proxy,     level: l1, units: [squid.service], packages: [squid] }
+  - { id: web-server,    level: l1, units: [httpd.socket, httpd.service, nginx.service], packages: [httpd, nginx] }
+  - { id: xinetd,        level: l1, units: [xinetd.service], packages: [xinetd] }
+
+# 2.1.20  X Window server not installed (L2 Server). May remove GUI packages.
+cis_remove_xorg: "{{ cis_l2_server }}"
+# 2.1.21  Mail transfer agent listens on loopback only (postfix, if installed)
+cis_mta_local_only: "{{ cis_l1 }}"
+
+# 2.2.x  Insecure client packages to remove
+cis_remove_client_packages: true
+cis_client_packages:
+  - { name: ftp,             level: l1 }
+  - { name: openldap-clients, level: l2 }
+  - { name: ypbind,          level: l1 }
+  - { name: telnet,          level: l1 }
+  - { name: tftp,            level: l1 }
+
+# 2.3.x  Time synchronization (chrony)
+cis_chrony: "{{ cis_l1 }}"
+cis_chrony_servers: []          # e.g. [ntp1.example.com, ntp2.example.com]
+cis_chrony_remove_default_pool: false
+
+# 2.4.x  Job schedulers
+cis_cron: "{{ cis_l1 }}"
+# Creating cron.allow/at.allow means only the listed users can schedule jobs.
+cis_cron_allow_users: [root]
+cis_at_allow_users: [root]
+
+# =============================================================================
+# SECTION 3 - Network
+# =============================================================================
+
+# 3.1.1  IPv6 status is a manual control. Disabling IPv6 is NOT recommended
+# unless you know nothing on the host needs it.
+cis_disable_ipv6: false
+# 3.1.2  Disable wireless interfaces (L1 Server / L2 Workstation)
+cis_disable_wireless: "{{ cis_l1_server_l2_ws }}"
+# 3.1.3  Bluetooth not in use (L1 Server / L2 Workstation)
+cis_disable_bluetooth: "{{ cis_l1_server_l2_ws }}"
+
+# 3.2.x  Uncommon network protocol kernel modules (L2)
+cis_disable_net_modules: "{{ cis_l2 }}"
+cis_net_modules: [dccp, tipc, rds, sctp]
+
+# 3.3.x  Network kernel parameters
+cis_network_sysctl: "{{ cis_l1 }}"
+# 3.3.1  ip_forward=0 BREAKS routers, VPN gateways, container hosts and
+# Kubernetes nodes. Set to false on those systems.
+cis_disable_ip_forwarding: "{{ cis_l1 }}"
+# rp_filter=1 (strict) can break asymmetric routing / multi-homed hosts.
+cis_sysctl_ipv4:
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.icmp_ignore_bogus_error_responses: 1
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.default.secure_redirects: 0
+  net.ipv4.conf.all.rp_filter: 1
+  net.ipv4.conf.default.rp_filter: 1
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.default.accept_source_route: 0
+  net.ipv4.conf.all.log_martians: 1
+  net.ipv4.conf.default.log_martians: 1
+  net.ipv4.tcp_syncookies: 1
+cis_sysctl_ipv6:
+  net.ipv6.conf.all.accept_redirects: 0
+  net.ipv6.conf.default.accept_redirects: 0
+  net.ipv6.conf.all.accept_source_route: 0
+  net.ipv6.conf.default.accept_source_route: 0
+  net.ipv6.conf.all.accept_ra: 0
+  net.ipv6.conf.default.accept_ra: 0
+
+# =============================================================================
+# SECTION 4 - Host based firewall (firewalld)
+# =============================================================================
+# Installs/enables firewalld, disables iptables-services and nftables.service,
+# and configures loopback rules. Hosts with hand-written iptables/nftables
+# rules, Kubernetes/CNI or Docker networking may lose connectivity.
+cis_firewall: "{{ cis_l1 }}"
+cis_firewall_default_zone: public
+# Services kept open in the default zone. ssh is always added first.
+cis_firewall_allowed_services: [ssh]
+cis_firewall_allowed_ports: []        # e.g. ["8443/tcp"]
+cis_firewall_loopback_rules: "{{ cis_l1 }}"
+
+# =============================================================================
+# SECTION 5 - Access, authentication and authorization
+# =============================================================================
+
+# 5.1.x  SSH server. Settings go to a drop-in that sorts before the
+# distribution's 50-redhat.conf, so they take precedence (sshd uses the first
+# value it reads). sshd -t validates before restart.
+cis_ssh: "{{ cis_l1 }}"
+cis_ssh_dropin: /etc/ssh/sshd_config.d/00-cis-hardening.conf
+# 5.1.7 Access control. CIS requires at least one Allow*/Deny* directive.
+# LOCKOUT RISK: if set, everyone not listed (including your Ansible user)
+# can no longer log in over SSH. Empty = not configured, reported as finding.
+cis_ssh_allow_users: []
+cis_ssh_allow_groups: []
+cis_ssh_deny_users: []
+cis_ssh_deny_groups: []
+cis_ssh_banner: /etc/issue.net
+cis_ssh_client_alive_interval: 15
+cis_ssh_client_alive_count_max: 3
+cis_ssh_login_grace_time: 60
+cis_ssh_log_level: VERBOSE            # INFO or VERBOSE
+cis_ssh_max_auth_tries: 4
+cis_ssh_max_startups: "10:30:60"
+cis_ssh_max_sessions: 10
+# LOCKOUT RISK if Ansible (or anyone) logs in directly as root.
+cis_ssh_permit_root_login: "no"
+# 5.1.x L2: disables ALL forwarding (port/X11/agent/stream-local).
+cis_ssh_disable_forwarding: "{{ cis_l2 }}"
+cis_ssh_disable_gssapi: "{{ cis_l2 }}"
+# Ciphers/MACs/KEX are controlled by the crypto policy (section 1.6). Only set
+# these if you need an explicit override; empty = leave to crypto policy.
+cis_ssh_ciphers: []
+cis_ssh_macs: []
+cis_ssh_kex: []
+
+# 5.2.x  sudo
+cis_sudo: "{{ cis_l1 }}"
+cis_sudo_logfile: /var/log/sudo.log
+cis_sudo_timestamp_timeout: 15
+# 5.2.7  Restrict su to an (empty) group via pam_wheel.
+cis_restrict_su: "{{ cis_l1 }}"
+cis_su_group: sugroup
+cis_su_group_members: []
+
+# 5.3.x  PAM (via authselect). Systems not managed by authselect are skipped
+# and reported. Watch for lockouts: wrong passwords now lock accounts.
+cis_pam: "{{ cis_l1 }}"
+cis_faillock_deny: 5
+cis_faillock_unlock_time: 900
+cis_faillock_even_deny_root: "{{ cis_l2 }}"     # LOCKOUT RISK for root
+cis_faillock_root_unlock_time: 60
+cis_pwquality:
+  minlen: 14
+  minclass: 4
+  difok: 2
+  maxrepeat: 3
+  maxsequence: 3
+  dictcheck: 1
+cis_pwquality_enforce_for_root: true
+cis_pwhistory_remember: 24
+cis_pwhistory_enforce_for_root: true
+cis_pam_disallow_nullok: "{{ cis_l1 }}"
+
+# 5.4.1.x  Password aging (applies to NEW passwords via /etc/login.defs)
+cis_password_aging: "{{ cis_l1 }}"
+cis_pass_max_days: 365
+cis_pass_min_days: 1
+cis_pass_warn_age: 7
+# SHA512 or YESCRYPT. YESCRYPT is only accepted on EL10: shadow-utils and
+# pam_unix on EL8/EL9 do not support it (the role refuses it there).
+cis_password_hash: SHA512
+cis_inactive_days: 45
+# Also apply max/min/warn to EXISTING local users with passwords.
+# Users whose password is older than max_days will be forced to change it
+# (or be locked out after the inactive period). Off by default.
+cis_password_aging_existing_users: false
+cis_password_aging_exclude_users: []
+
+# 5.4.2.x  Root and system accounts
+cis_root_umask: "{{ cis_l1 }}"
+cis_system_accounts_nologin: "{{ cis_l1 }}"
+# Service accounts that legitimately need a shell (e.g. for `su - postgres`).
+cis_system_accounts_shell_exceptions: [root, sync, shutdown, halt]
+cis_lock_accounts_without_shell: "{{ cis_l1 }}"
+
+# 5.4.3.x  User environment
+cis_shell_timeout: "{{ cis_l1 }}"
+cis_shell_tmout: 900
+cis_default_umask: "{{ cis_l1 }}"
+cis_umask_value: "027"
+cis_remove_nologin_from_shells: "{{ cis_l1 }}"
+
+# =============================================================================
+# SECTION 6 - Logging and auditing
+# =============================================================================
+
+# 6.1.x  AIDE file integrity. The initial database build can take many
+# minutes and causes heavy disk I/O.
+cis_aide: "{{ cis_l1 }}"
+cis_aide_check_oncalendar: "*-*-* 05:00:00"
+cis_aide_init_timeout: 3600
+
+# 6.2.x  System logging. Pick ONE: rsyslog or journald
+cis_logging: "{{ cis_l1 }}"
+cis_logging_system: rsyslog
+cis_journald_storage: persistent
+cis_rsyslog_file_create_mode: "0640"
+cis_rsyslog_remote_target: ""         # e.g. "loghost.example.com:514" (tcp)
+cis_logfile_permissions: "{{ cis_l1 }}"
+
+# 6.3.x  auditd - Level 2 only in the CIS RHEL 8/9/10 benchmarks
+cis_auditd: "{{ cis_l2 }}"
+cis_audit_backlog_limit: 8192
+cis_auditd_max_log_file: 8           # MB
+cis_auditd_max_log_file_action: keep_logs   # keep_logs can fill /var/log/audit!
+cis_auditd_space_left_action: email
+cis_auditd_action_mail_acct: root
+# CIS requires single or halt. 'single' drops the host to single-user mode
+# when audit disk space runs low - plan disk space and monitoring.
+cis_auditd_admin_space_left_action: single
+cis_auditd_disk_full_action: single         # single or halt
+cis_auditd_disk_error_action: syslog        # syslog, single or halt
+cis_auditd_rules: "{{ cis_l2 }}"
+# 6.3.3.20 '-e 2' makes rules immutable until reboot. Any later rule change
+# requires a reboot.
+cis_auditd_immutable: "{{ cis_l2 }}"
+# Filesystem types searched for setuid/setgid binaries (6.3.3.6)
+cis_auditd_priv_fs_types: [xfs, ext4, ext3, btrfs]
+
+# =============================================================================
+# SECTION 7 - System maintenance
+# =============================================================================
+cis_system_file_permissions: "{{ cis_l1 }}"
+cis_shadowed_passwords: "{{ cis_l1 }}"
+cis_lock_empty_password_accounts: "{{ cis_l1 }}"
+# 7.2.8/7.2.9 Home directories and dot files of interactive users
+cis_home_directories: "{{ cis_l1 }}"
+cis_dot_files: "{{ cis_l1 }}"
+# Report-only checks (world-writable files, unowned files, duplicate IDs...)
+cis_report_checks: true
+cis_report_max_items: 25
+
+# =============================================================================
+# AUDIT (goss)
+# =============================================================================
+cis_goss_version: v0.4.9
+cis_goss_path: /usr/local/bin/goss
+# Download goss on the target from GitHub if it is not already installed.
+cis_goss_install: true
+# Air-gapped: path ON THE CONTROLLER to a goss binary to copy instead.
+cis_goss_local_binary: ""
+cis_goss_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+cis_goss_url: >-
+  https://github.com/goss-org/goss/releases/download/{{ cis_goss_version }}/goss-linux-{{ cis_goss_arch_map[ansible_facts.architecture] | default('amd64') }}
+cis_goss_checksum: "sha256:{{ cis_goss_url }}.sha256"
+cis_goss_workdir: /var/tmp/cis-goss
+# Where JSON reports are saved on the controller.
+cis_audit_report_dir: "{{ playbook_dir }}/reports"
+cis_audit_fail_on_findings: false
+# If goss cannot be installed, re-run the remediation tasks in forced check
+# mode instead. The play recap 'changed' count is then the drift count.
+cis_audit_fallback_check_mode: true

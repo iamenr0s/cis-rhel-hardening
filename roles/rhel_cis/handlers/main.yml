@@ -1,0 +1,79 @@
+---
+# Handlers ignore the check_mode that audit.yml applies to its drift run, so the
+# ones that act on the host are skipped when cis_remediate is false.
+- name: Restart sshd
+  ansible.builtin.systemd_service:
+    name: sshd
+    state: restarted
+  when: cis_remediate | bool
+
+- name: Restart postfix
+  ansible.builtin.systemd_service:
+    name: postfix
+    state: restarted
+  when: cis_remediate | bool
+
+- name: Restart chronyd
+  ansible.builtin.systemd_service:
+    name: chronyd
+    state: restarted
+  when: cis_remediate | bool
+
+- name: Restart journald
+  ansible.builtin.systemd_service:
+    name: systemd-journald
+    state: restarted
+  when: cis_remediate | bool
+
+- name: Restart rsyslog
+  ansible.builtin.systemd_service:
+    name: rsyslog
+    state: restarted
+  when: cis_remediate | bool
+
+- name: Update dconf
+  ansible.builtin.command: dconf update
+  changed_when: true
+  when: cis_remediate | bool
+
+- name: Remount /dev/shm
+  ansible.builtin.command: mount -o remount /dev/shm  # noqa command-instead-of-module - remount only, fstab already managed
+  changed_when: true
+  when:
+    - cis_remediate | bool
+    - cis_partition_remount | bool
+
+# auditd refuses `systemctl restart`. Use the legacy service wrapper where it
+# exists (EL8/EL9); otherwise ask auditd to reload its configuration (SIGHUP).
+- name: Restart auditd
+  ansible.builtin.shell: |
+    if [ -x /usr/sbin/service ]; then
+      /usr/sbin/service auditd restart
+    else
+      /usr/sbin/auditctl --signal reload
+    fi
+  changed_when: true
+  when: cis_remediate | bool
+
+- name: Load audit rules
+  ansible.builtin.command: augenrules --load
+  register: _cis_augenrules
+  changed_when: true
+  failed_when: false
+  notify: Flag reboot if audit rules are immutable
+  when: cis_remediate | bool
+
+- name: Flag reboot if audit rules are immutable
+  ansible.builtin.set_fact:
+    _cis_reboot_reasons: "{{ _cis_reboot_reasons + ['audit rules changed while immutable (-e 2) - they load at next boot'] }}"
+  when: >-
+    (_cis_augenrules.rc | default(0)) != 0
+    or 'immutable' in (_cis_augenrules.stderr | default('') + _cis_augenrules.stdout | default(''))
+
+- name: Flag reboot for kernel arguments
+  ansible.builtin.set_fact:
+    _cis_reboot_reasons: "{{ _cis_reboot_reasons + ['kernel command line changed'] }}"
+
+- name: Flag reboot for crypto policy
+  ansible.builtin.set_fact:
+    _cis_reboot_reasons: "{{ _cis_reboot_reasons + ['system-wide crypto policy changed'] }}"

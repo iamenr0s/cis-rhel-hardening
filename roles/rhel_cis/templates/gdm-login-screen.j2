@@ -1,0 +1,10 @@
+{{ ansible_managed | comment }}
+# CIS 1.8.2 / 1.8.3
+[org/gnome/login-screen]
+{% if cis_gdm_banner | bool %}
+banner-message-enable=true
+banner-message-text='{{ cis_banner_text | trim | replace("'", "\\'") | replace("\n", "\\n") }}'
+{% endif %}
+{% if cis_gdm_disable_user_list | bool %}
+disable-user-list=true
+{% endif %}

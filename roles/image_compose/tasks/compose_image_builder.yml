@@ -1,0 +1,37 @@
+---
+# The image-builder command (EL10) builds locally, without a service.
+# It takes the blueprint file directly. Check the options of your version with
+# `image-builder build --help` if this step fails.
+- name: compose_image_builder | Build the image with image-builder (this takes a while)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['image-builder', 'build', 'qcow2',
+          '--blueprint', image_work_dir ~ '/' ~ _image_build_id ~ '/blueprint.toml',
+          '--output-dir', image_work_dir ~ '/' ~ _image_build_id ~ '/output']
+         + (['--distro', image_distro] if image_distro | length > 0 else []) }}
+  async: "{{ image_compose_timeout }}"
+  poll: "{{ image_compose_poll_interval }}"
+  changed_when: true
+
+- name: compose_image_builder | Find the built image
+  ansible.builtin.find:
+    paths: "{{ image_work_dir }}/{{ _image_build_id }}/output"
+    patterns: "*.qcow2"
+    recurse: true
+  register: _image_built
+
+- name: compose_image_builder | Check an image was produced
+  ansible.builtin.assert:
+    that: _image_built.files | length > 0
+    fail_msg: "image-builder finished but no .qcow2 was found in {{ image_work_dir }}/{{ _image_build_id }}/output"
+    quiet: true
+
+- name: compose_image_builder | Rename it to base.qcow2
+  ansible.builtin.command: >-
+    mv {{ (_image_built.files | sort(attribute='mtime') | last).path | quote }}
+    {{ image_work_dir }}/{{ _image_build_id }}/base.qcow2
+  changed_when: true
+
+- name: compose_image_builder | Record the base image path
+  ansible.builtin.set_fact:
+    image_base_image: "{{ image_work_dir }}/{{ _image_build_id }}/base.qcow2"

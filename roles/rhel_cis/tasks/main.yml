@@ -1,0 +1,76 @@
+---
+# rhel_cis - entry point
+- name: Preflight checks and fact gathering
+  ansible.builtin.import_tasks: prelim.yml
+  tags: [always]
+
+- name: Remediation
+  when: cis_remediate | bool
+  block:
+    - name: Section 1 - Initial setup
+      ansible.builtin.include_tasks:
+        file: section1_initial_setup.yml
+        apply:
+          tags: [rhel_cis_section1]
+      when: cis_section1_initial_setup | bool
+      tags: [rhel_cis_section1]
+
+    - name: Section 2 - Services
+      ansible.builtin.include_tasks:
+        file: section2_services.yml
+        apply:
+          tags: [rhel_cis_section2]
+      when: cis_section2_services | bool
+      tags: [rhel_cis_section2]
+
+    - name: Section 3 - Network
+      ansible.builtin.include_tasks:
+        file: section3_network.yml
+        apply:
+          tags: [rhel_cis_section3]
+      when: cis_section3_network | bool
+      tags: [rhel_cis_section3]
+
+    - name: Section 4 - Host based firewall
+      ansible.builtin.include_tasks:
+        file: section4_firewall.yml
+        apply:
+          tags: [rhel_cis_section4]
+      when: cis_section4_firewall | bool
+      tags: [rhel_cis_section4]
+
+    - name: Section 5 - Access, authentication and authorization
+      ansible.builtin.include_tasks:
+        file: section5_access.yml
+        apply:
+          tags: [rhel_cis_section5]
+      when: cis_section5_access | bool
+      tags: [rhel_cis_section5]
+
+    - name: Section 6 - Logging and auditing
+      ansible.builtin.include_tasks:
+        file: section6_logging.yml
+        apply:
+          tags: [rhel_cis_section6]
+      when: cis_section6_logging | bool
+      tags: [rhel_cis_section6]
+
+    - name: Section 7 - System maintenance
+      ansible.builtin.include_tasks:
+        file: section7_maintenance.yml
+        apply:
+          tags: [rhel_cis_section7]
+      when: cis_section7_maintenance | bool
+      tags: [rhel_cis_section7]
+
+- name: Audit (goss)
+  ansible.builtin.include_tasks:
+    file: audit.yml
+    apply:
+      tags: [rhel_cis_audit]
+  when: cis_run_audit | bool
+  tags: [rhel_cis_audit, always]
+
+- name: Summary and reboot handling
+  ansible.builtin.import_tasks: post.yml
+  tags: [always]

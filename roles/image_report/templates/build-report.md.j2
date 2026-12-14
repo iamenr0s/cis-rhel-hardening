@@ -1,0 +1,59 @@
+# CIS image build report - {{ _image_build_id }}
+
+| | |
+|---|---|
+| Result | **{{ 'PASS - published' if (_image_ok | bool) else 'FAIL - not published' }}** |
+| Target | {{ image_target }} ({{ _image_profile.description }}) |
+| OS | {{ _image_os }} |
+| Hardening | rhel_cis, Level {{ hostvars[inventory_hostname].image_cis_vars.cis_level | default(1) }} {{ hostvars[inventory_hostname].image_cis_vars.cis_profile | default('server') }} |
+| Build host | {{ inventory_hostname }} ({{ _image_backend }}) |
+| Built | {{ ansible_facts.date_time.iso8601 | default('') }} |
+
+## CIS score (OpenSCAP)
+
+{% if _image_scan | length > 0 %}
+| | |
+|---|---|
+| Profile | `{{ _image_scan.profile }}` |
+| Data stream | `{{ _image_scan.datastream }}` |
+| **Score** | **{{ _image_scan.score }} / {{ _image_scan.score_max | int }}** (minimum {{ _image_scan.min_score }}) |
+| Pass rate | {{ _image_scan.pass_rate }}% of {{ _image_scan.evaluated }} evaluated rules |
+| Pass / Fail / Error | {{ _image_scan.counts.get('pass', 0) }} / {{ _image_scan.counts.get('fail', 0) }} / {{ _image_scan.counts.get('error', 0) }} |
+| Not applicable / Not checked | {{ _image_scan.counts.get('notapplicable', 0) }} / {{ _image_scan.counts.get('notchecked', 0) }} |
+| Failed by severity | {% for sev, count in _image_scan.failed_by_severity.items() %}{{ sev }} {{ count }}{{ '' if loop.last else ', ' }}{% else %}none{% endfor %} |
+
+### Failed rules{% if _image_scan.failed_total > (_image_scan.failed_rules | length) %} (first {{ _image_scan.failed_rules | length }} of {{ _image_scan.failed_total }}){% endif %}
+
+
+{% if _image_scan.failed_rules | length > 0 %}
+| Severity | Rule |
+|---|---|
+{% for r in _image_scan.failed_rules %}
+| {{ r.severity }} | {{ r.title }} (`{{ r.id | regex_replace('^xccdf_org\\.ssgproject\\.content_rule_', '') }}`) |
+{% endfor %}
+{% else %}
+No failed rules.
+{% endif %}
+
+Full HTML report: `{{ image_test_vm_name }}/cis-scan-report.html` in this directory.
+{% else %}
+The image was not scanned: hardening or scanning failed in the test VM. Check the play output.
+{% endif %}
+
+## Outputs
+
+{% if image_outputs | default([]) | length > 0 %}
+| File (on {{ inventory_hostname }}) | Size |
+|---|---|
+{% for f in image_outputs %}
+| `{{ f[0] }}` | {{ (f[1] / 1048576) | round(0) | int }} MiB |
+{% endfor %}
+
+SHA256 checksums: `{{ image_output_dir }}/SHA256SUMS`
+{% else %}
+None.
+{% endif %}
+
+{% if image_ovirt_template is defined %}
+oVirt template: **{{ image_ovirt_template }}** (cluster {{ image_ovirt_cluster }}, storage domain {{ image_ovirt_storage_domain }})
+{% endif %}

@@ -1,0 +1,102 @@
+{{ ansible_managed | comment }}
+## {{ cis_os.benchmark }} - section 6.3.3 audit rules
+{% set archs = ['b64', 'b32'] if (_cis_cap.ia32 | default('no')) == 'yes' else ['b64'] %}
+{% set uidmin = _cis_uid_min %}
+
+## 6.3.3.1 Changes to system administration scope (sudoers)
+-w /etc/sudoers -p wa -k scope
+-w /etc/sudoers.d -p wa -k scope
+
+## 6.3.3.2 Actions as another user
+{% for a in archs %}
+-a always,exit -F arch={{ a }} -C euid!=uid -F auid!=unset -S execve -k user_emulation
+{% endfor %}
+
+## 6.3.3.3 Changes to the sudo log file
+-w {{ cis_sudo_logfile }} -p wa -k sudo_log_file
+
+## 6.3.3.4 Date and time changes
+{% for a in archs %}
+-a always,exit -F arch={{ a }} -S adjtimex,settimeofday -k time-change
+-a always,exit -F arch={{ a }} -S clock_settime -F a0=0x0 -k time-change
+{% endfor %}
+-w /etc/localtime -p wa -k time-change
+
+## 6.3.3.5 Network environment
+{% for a in archs %}
+-a always,exit -F arch={{ a }} -S sethostname,setdomainname -k system-locale
+{% endfor %}
+-w /etc/issue -p wa -k system-locale
+-w /etc/issue.net -p wa -k system-locale
+-w /etc/hosts -p wa -k system-locale
+-w /etc/hostname -p wa -k system-locale
+-w /etc/sysconfig/network -p wa -k system-locale
+{% if cis_os.network_scripts | bool %}
+-w /etc/sysconfig/network-scripts/ -p wa -k system-locale
+{% endif %}
+-w /etc/NetworkManager -p wa -k system-locale
+
+## 6.3.3.6 Use of privileged commands
+{% for cmd in _cis_priv_cmds.stdout_lines | default([]) %}
+-a always,exit -F path={{ cmd }} -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k privileged
+{% endfor %}
+
+## 6.3.3.7 Unsuccessful file access attempts
+{% for a in archs %}
+-a always,exit -F arch={{ a }} -S creat,open,openat,truncate,ftruncate -F exit=-EACCES -F auid>={{ uidmin }} -F auid!=unset -k access
+-a always,exit -F arch={{ a }} -S creat,open,openat,truncate,ftruncate -F exit=-EPERM -F auid>={{ uidmin }} -F auid!=unset -k access
+{% endfor %}
+
+## 6.3.3.8 User/group information changes
+-w /etc/group -p wa -k identity
+-w /etc/passwd -p wa -k identity
+-w /etc/gshadow -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/security/opasswd -p wa -k identity
+-w /etc/nsswitch.conf -p wa -k identity
+-w /etc/pam.conf -p wa -k identity
+-w /etc/pam.d -p wa -k identity
+
+## 6.3.3.9 Discretionary access control permission changes
+{% for a in archs %}
+-a always,exit -F arch={{ a }} -S chmod,fchmod,fchmodat -F auid>={{ uidmin }} -F auid!=unset -F key=perm_mod
+-a always,exit -F arch={{ a }} -S chown,fchown,lchown,fchownat -F auid>={{ uidmin }} -F auid!=unset -F key=perm_mod
+-a always,exit -F arch={{ a }} -S setxattr,lsetxattr,fsetxattr,removexattr,lremovexattr,fremovexattr -F auid>={{ uidmin }} -F auid!=unset -F key=perm_mod
+{% endfor %}
+
+## 6.3.3.10 Successful file system mounts
+{% for a in archs %}
+-a always,exit -F arch={{ a }} -S mount -F auid>={{ uidmin }} -F auid!=unset -k mounts
+{% endfor %}
+
+## 6.3.3.11 Session initiation
+-w /var/run/utmp -p wa -k session
+-w /var/log/wtmp -p wa -k session
+-w /var/log/btmp -p wa -k session
+
+## 6.3.3.12 Login and logout events
+-w /var/log/lastlog -p wa -k logins
+-w /var/run/faillock -p wa -k logins
+
+## 6.3.3.13 File deletion events
+{% for a in archs %}
+-a always,exit -F arch={{ a }} -S rename,unlink,unlinkat,renameat -F auid>={{ uidmin }} -F auid!=unset -F key=delete
+{% endfor %}
+
+## 6.3.3.14 Mandatory access control changes
+-w /etc/selinux -p wa -k MAC-policy
+-w /usr/share/selinux -p wa -k MAC-policy
+
+## 6.3.3.15-6.3.3.18 chcon, setfacl, chacl, usermod
+-a always,exit -F path=/usr/bin/chcon -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k perm_chng
+-a always,exit -F path=/usr/bin/setfacl -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k perm_chng
+-a always,exit -F path=/usr/bin/chacl -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k perm_chng
+-a always,exit -F path=/usr/sbin/usermod -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k usermod
+
+## 6.3.3.19 Kernel module loading, unloading and modification
+{% if ansible_facts.architecture == 'x86_64' %}
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module,create_module,query_module -F auid>={{ uidmin }} -F auid!=unset -k kernel_modules
+{% else %}
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -F auid>={{ uidmin }} -F auid!=unset -k kernel_modules
+{% endif %}
+-a always,exit -F path=/usr/bin/kmod -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k kernel_modules

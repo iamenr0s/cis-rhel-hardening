@@ -1,0 +1,9 @@
+---
+# =============================================================================
+#  image_report - write the build report, show the result and fail the run when
+#  the image did not pass. Runs on the IMAGE BUILDER HOST; the files are written
+#  on the controller.
+# =============================================================================
+image_report_dir: "{{ playbook_dir }}/reports/{{ _image_build_id }}"
+# Score shown as the minimum. The gate itself is applied by cis_scan.
+image_report_min_score: "{{ image_min_score | default(80) }}"

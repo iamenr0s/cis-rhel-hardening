@@ -1,0 +1,47 @@
+---
+# =============================================================================
+#  image_publish - convert the sealed image to the target formats, write
+#  checksums, and optionally upload it to oVirt as a template.
+#  Runs on the IMAGE BUILDER HOST.
+# =============================================================================
+image_output_dir: "{{ image_work_dir }}/output/{{ _image_build_id }}"
+# Override the target profile's formats here (list), or leave empty.
+image_output_formats: []
+image_keep_intermediate: false       # keep base.qcow2 / hardened.qcow2
+
+# qemu-img convert settings per output format.
+image_format_map:
+  qcow2: { ext: qcow2, args: ["-O", "qcow2", "-c", "-o", "compat=1.1"] }
+  raw: { ext: raw,   args: ["-O", "raw"] }
+  vmdk: { ext: vmdk,  args: ["-O", "vmdk", "-o", "adapter_type=lsilogic,subformat=streamOptimized,compat6"] }
+  vhdx: { ext: vhdx,  args: ["-O", "vhdx", "-o", "subformat=dynamic"] }
+  # Fixed-size VHD as used by Azure (the size must be a whole number of MiB).
+  vhd: { ext: vhd,   args: ["-O", "vpc", "-o", "subformat=fixed,force_size"] }
+
+# --- oVirt / RHV / OLVM ----------------------------------------------------------
+# Used when the target profile has publish: ovirt.
+# The upload runs on the build host: it needs python3-ovirt-engine-sdk4 (from
+# the oVirt repositories) and network access to the engine and its imageio
+# proxy (port 54323). Put the password in Ansible Vault.
+image_ovirt_url: ""                  # https://engine.example.com/ovirt-engine/api
+image_ovirt_username: admin@internal
+image_ovirt_password: ""
+image_ovirt_ca_file: ""              # engine CA certificate on the build host
+image_ovirt_insecure: false
+image_ovirt_cluster: Default
+image_ovirt_storage_domain: data
+image_ovirt_template_name: "{{ image_name }}-{{ image_version }}"
+image_ovirt_template_description: >-
+  CIS {{ 'L' ~ (cis_level | default(1)) }} {{ cis_profile | default('server') }} image {{ _image_build_id }},
+  OpenSCAP score {{ _image_score | default('n/a') }}
+image_ovirt_memory: 2GiB
+image_ovirt_cpu_cores: 2
+# Guest OS type in oVirt. Use ovirt_vm_os_info to list what your engine knows;
+# older engines may not list RHEL 10 yet.
+image_ovirt_os_type_map: { "8": rhel_8x64, "9": rhel_9x64, "10": rhel_9x64 }
+image_ovirt_os_type: "{{ image_ovirt_os_type_map[_image_os_major | default('9') | string] | default('other_linux') }}"
+image_ovirt_disk_interface: virtio_scsi
+# Let oVirt seal the template with virt-sysprep as well. Not needed: the image
+# is already generalised by image_finalize.
+image_ovirt_seal: false
+image_ovirt_timeout: 3600

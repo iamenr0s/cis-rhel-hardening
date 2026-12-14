@@ -1,0 +1,39 @@
+---
+# =============================================================================
+#  cis_scan - score a host against the CIS benchmark with OpenSCAP
+#
+#  Independent of the rhel_cis role: it uses the CIS profiles shipped by Red
+#  Hat in scap-security-guide, so the score is not the hardening role grading
+#  itself. Read-only apart from installing the scanner packages.
+# =============================================================================
+
+# Profile to score against. Defaults follow the rhel_cis settings.
+cis_scan_level: "{{ cis_level | default(1) }}"
+cis_scan_profile_type: "{{ cis_profile | default('server') }}"
+cis_scan_profile_map:
+  server: { "1": cis_server_l1, "2": cis }
+  workstation: { "1": cis_workstation_l1, "2": cis_workstation_l2 }
+# Set to force a specific profile id (short or long form).
+cis_scan_profile: ""
+
+# Data stream. Empty = find the one for this distribution and major version
+# in /usr/share/xml/scap/ssg/content.
+cis_scan_datastream: ""
+cis_scan_content_dir: /usr/share/xml/scap/ssg/content
+# Optional tailoring file ON THE TARGET (e.g. to switch off rules you accept).
+cis_scan_tailoring_file: ""
+
+cis_scan_install: true
+cis_scan_packages: [openscap-scanner, scap-security-guide]
+cis_scan_workdir: /var/tmp/cis-scan
+cis_scan_timeout: 3600
+
+# Gate: fail the play when the score is below this value (0-100).
+cis_scan_min_score: 0
+cis_scan_fail_below: false
+
+# Reports saved on the controller: <dir>/<host>/
+cis_scan_report_dir: "{{ playbook_dir }}/reports"
+cis_scan_fetch_html: true
+cis_scan_fetch_arf: false            # full ARF results; can be tens of MB
+cis_scan_show_failed: 25             # failed rules listed in the output

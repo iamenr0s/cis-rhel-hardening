@@ -1,0 +1,53 @@
+---
+argument_specs:
+  main:
+    short_description: Boot the composed image as a temporary libvirt VM
+    description:
+      - Every option has a default, explained in defaults/main.yml.
+    options:
+      image_test_vm_install_packages:
+        description: Install the virtualization packages on the build host.
+        type: bool
+      image_test_vm_packages:
+        description: Virtualization packages to install.
+        type: list
+        elements: str
+      image_test_vm_uri:
+        description: libvirt connection URI.
+        type: str
+      image_test_vm_name:
+        description: Name of the temporary VM. Set it in inventory because other plays use it.
+        type: str
+      image_test_vm_group:
+        description: In-memory inventory group the VM joins. image_build.yml targets cis_image_vm.
+        type: str
+      image_test_vm_pool_dir:
+        description: Directory for the VM disk. libvirt must be able to use it under SELinux.
+        type: str
+      image_test_vm_memory_mib:
+        description: Memory of the VM in MiB.
+        type: int
+      image_test_vm_vcpus:
+        description: Virtual CPUs of the VM.
+        type: int
+      image_test_vm_network:
+        description: libvirt network for the VM.
+        type: str
+      image_test_vm_os_variant:
+        description: virt-install OS variant, for example rhel9.6. Empty detects it.
+        type: str
+      image_test_vm_boot_timeout:
+        description: Seconds allowed for the VM to get an address, and again for SSH.
+        type: int
+      image_test_vm_shutdown_timeout:
+        description: Seconds allowed for the VM to power off.
+        type: int
+      image_build_user:
+        description: Temporary build account created in the VM and deleted before sealing.
+        type: str
+      image_build_key_dir:
+        description: Directory on the controller for the throwaway SSH key.
+        type: str
+      image_test_vm_proxyjump:
+        description: Reach the VM through the build host. auto, true or false.
+        type: str

@@ -1,0 +1,24 @@
+---
+- name: post | Run any remaining handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: post | Findings that need manual review
+  ansible.builtin.debug:
+    msg: "{{ _cis_findings if (_cis_findings | length > 0) else ['No manual findings recorded.'] }}"
+  when: cis_remediate | bool
+
+- name: post | Reboot status
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('REBOOT REQUIRED: ' ~ (_cis_reboot_reasons | unique | join('; ')))
+         if (_cis_reboot_reasons | length > 0) else 'No reboot required by this run.' }}
+  when: cis_remediate | bool
+
+- name: post | Reboot to apply changes
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ cis_reboot_timeout }}"
+    msg: "Reboot initiated by Ansible (rhel_cis) to apply CIS hardening"
+  when:
+    - cis_remediate | bool
+    - cis_allow_reboot | bool
+    - _cis_reboot_reasons | length > 0

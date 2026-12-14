@@ -1,0 +1,31 @@
+{# Section 4 - Host based firewall #}
+package:
+{% if cis_firewall | bool %}
+  firewalld: {installed: true, title: 'CIS 4.1.1 - firewalld installed'}
+{% endif %}
+
+service:
+{% if cis_firewall | bool %}
+  firewalld: {enabled: true, running: true, title: 'CIS 4.2.1 - firewalld enabled and running'}
+{%   if 'nftables.service' in _cis_unit_files %}
+  nftables: {enabled: false, running: false, title: 'CIS 4.1.2 - nftables.service not enabled alongside firewalld'}
+{%   endif %}
+{% endif %}
+
+command:
+{% if cis_firewall | bool %}
+  firewalld-ssh:
+    title: 'CIS 4.2.x - ssh allowed in zone {{ cis_firewall_default_zone }}'
+    exec: firewall-cmd --zone={{ cis_firewall_default_zone }} --list-services
+    exit-status: 0
+    stdout: ['/(^|[[:space:]])ssh([[:space:]]|$)/']
+{%   if cis_firewall_loopback_rules | bool %}
+  firewalld-loopback:
+    title: 'CIS 4.2.2 - loopback traffic configured'
+    exec: firewall-cmd --zone=trusted --list-all
+    exit-status: 0
+    stdout:
+      - '/interfaces:.*(^|[[:space:]])lo([[:space:]]|$)/'
+      - '/source address="127.0.0.1" destination NOT address="127.0.0.1" drop/'
+{%   endif %}
+{% endif %}

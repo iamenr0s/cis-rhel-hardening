@@ -1,0 +1,183 @@
+---
+# =============================================================================
+# SECTION 2 - Services
+# =============================================================================
+
+# --- 2.1.x Server services ---------------------------------------------------
+- name: 2.1.x | Select the server services to disable for this profile
+  ansible.builtin.set_fact:
+    _cis_services_to_disable: >-
+      {{ cis_unneeded_services
+         | rejectattr('id', 'in', cis_services_required)
+         | selectattr('level', 'in', cis_active_levels)
+         | list }}
+  when: cis_unneeded_services_manage | bool
+
+- name: 2.1.x | Stop, disable and mask services that are not needed
+  ansible.builtin.systemd_service:
+    name: "{{ item.1 }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: "{{ _cis_services_to_disable | default([]) | subelements('units') }}"
+  loop_control:
+    label: "{{ item.0.id }}: {{ item.1 }}"
+  when:
+    - cis_unneeded_services_manage | bool
+    - item.1 in _cis_unit_files
+
+- name: 2.1.x | Remove packages of services that are not needed
+  ansible.builtin.dnf:
+    name: "{{ _cis_service_packages }}"
+    state: absent
+  vars:
+    _cis_service_packages: >-
+      {{ _cis_services_to_disable | default([]) | map(attribute='packages') | flatten
+         | select('in', ansible_facts.packages) | list }}
+  when:
+    - cis_unneeded_services_manage | bool
+    - cis_unneeded_service_action == 'remove'
+    - _cis_service_packages | length > 0
+
+- name: 2.1.20 | Ensure the X window server is not installed
+  ansible.builtin.dnf:
+    name: xorg-x11-server-common
+    state: absent
+  when:
+    - cis_remove_xorg | bool
+    - "'xorg-x11-server-common' in ansible_facts.packages"
+
+- name: 2.1.21 | Ensure the mail transfer agent is local-only (postfix)
+  ansible.builtin.lineinfile:
+    path: /etc/postfix/main.cf
+    regexp: '^\s*inet_interfaces\s*='
+    line: inet_interfaces = loopback-only
+  when:
+    - cis_mta_local_only | bool
+    - "'postfix' in ansible_facts.packages"
+  notify: Restart postfix
+
+# --- 2.2.x Client packages ---------------------------------------------------
+- name: 2.2.x | Ensure insecure client packages are not installed
+  ansible.builtin.dnf:
+    name: "{{ _cis_client_packages_present }}"
+    state: absent
+  vars:
+    _cis_client_packages_present: >-
+      {{ cis_client_packages | selectattr('level', 'in', ['l1', 'l2'] if (cis_l2 | bool) else ['l1'])
+         | map(attribute='name') | select('in', ansible_facts.packages) | list }}
+  when:
+    - cis_remove_client_packages | bool
+    - _cis_client_packages_present | length > 0
+
+# --- 2.3.x Time synchronization ----------------------------------------------
+- name: 2.3.x | chrony
+  when: cis_chrony | bool
+  block:
+    - name: 2.3.1 | Ensure chrony is installed
+      ansible.builtin.dnf:
+        name: chrony
+        state: present
+
+    - name: 2.3.2 | Ensure configured time servers are present
+      ansible.builtin.lineinfile:
+        path: /etc/chrony.conf
+        regexp: '^\s*server\s+{{ item | regex_escape }}(\s|$)'
+        line: "server {{ item }} iburst"
+      loop: "{{ cis_chrony_servers }}"
+      notify: Restart chronyd
+
+    - name: 2.3.2 | Remove the default pool when own servers are configured
+      ansible.builtin.lineinfile:
+        path: /etc/chrony.conf
+        regexp: '^\s*pool\s+'
+        state: absent
+      when:
+        - cis_chrony_remove_default_pool | bool
+        - cis_chrony_servers | length > 0
+      notify: Restart chronyd
+
+    - name: 2.3.3 | Check for /etc/sysconfig/chronyd
+      ansible.builtin.stat:
+        path: /etc/sysconfig/chronyd
+      register: _cis_chronyd_sysconfig
+
+    - name: 2.3.3 | Ensure chronyd does not run as root
+      when: _cis_chronyd_sysconfig.stat.exists
+      ansible.builtin.replace:
+        path: /etc/sysconfig/chronyd
+        regexp: '-u\s+root\b'
+        replace: '-u chrony'
+      notify: Restart chronyd
+
+    - name: 2.3.x | Ensure chronyd is enabled and running
+      ansible.builtin.systemd_service:
+        name: chronyd
+        enabled: true
+        state: started
+
+# --- 2.4.x Job schedulers ----------------------------------------------------
+- name: 2.4.x | cron and at
+  when: cis_cron | bool
+  block:
+    - name: 2.4.1.1 | Ensure cron is enabled and active
+      ansible.builtin.systemd_service:
+        name: crond
+        enabled: true
+        state: started
+      when: "'crond.service' in _cis_unit_files"
+
+    - name: 2.4.1.2 | Ensure permissions on /etc/crontab
+      ansible.builtin.file:
+        path: /etc/crontab
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: 2.4.1.3-7 | Ensure permissions on cron directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      loop:
+        - /etc/cron.hourly
+        - /etc/cron.daily
+        - /etc/cron.weekly
+        - /etc/cron.monthly
+        - /etc/cron.d
+
+    - name: 2.4.1.8 | Ensure crontab is restricted to authorized users (cron.allow)
+      ansible.builtin.copy:
+        dest: /etc/cron.allow
+        content: "{{ cis_cron_allow_users | join('\n') }}\n"
+        owner: root
+        group: root
+        mode: "0640"
+
+    - name: 2.4.1.8 / 2.4.2.1 | Check deny files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: [/etc/cron.deny, /etc/at.deny]
+      register: _cis_deny_files
+
+    - name: 2.4.1.8 / 2.4.2.1 | Ensure deny files are restricted when present
+      ansible.builtin.file:
+        path: "{{ item.item }}"
+        owner: root
+        group: root
+        mode: "0640"
+      loop: "{{ _cis_deny_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists
+
+    - name: 2.4.2.1 | Ensure at is restricted to authorized users (at.allow)
+      ansible.builtin.copy:
+        dest: /etc/at.allow
+        content: "{{ cis_at_allow_users | join('\n') }}\n"
+        owner: root
+        group: root
+        mode: "0640"
+      when: "'at' in ansible_facts.packages"

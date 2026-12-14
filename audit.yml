@@ -1,0 +1,19 @@
+---
+# =============================================================================
+#  audit.yml - read-only CIS audit with goss (no remediation)
+#
+#    ansible-playbook audit.yml
+#
+#  Checks only the controls enabled for the selected profile. Installs goss
+#  in /usr/local/bin on the target if it is missing (cis_goss_install), or
+#  falls back to a check-mode drift run.
+# =============================================================================
+- name: Audit CIS controls on RHEL 8/9/10 family hosts
+  hosts: "{{ cis_target_hosts | default('cis_hardening') }}"
+  become: true
+  gather_facts: true
+  vars:
+    cis_remediate: false
+    cis_run_audit: true
+  roles:
+    - role: rhel_cis

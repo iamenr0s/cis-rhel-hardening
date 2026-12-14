@@ -1,0 +1,3 @@
+---
+# EL8 system Python (needed for the dnf module). Auto-discovery normally finds it.
+ansible_python_interpreter: /usr/libexec/platform-python

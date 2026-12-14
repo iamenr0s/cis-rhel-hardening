@@ -1,0 +1,40 @@
+---
+# Called after the VM has hardened, scanned and sealed itself (image_finalize
+# powers it off). If it never reached that point, the VM is destroyed instead.
+- name: stop | Wait for the sealed VM to power off
+  ansible.builtin.command: virsh -c {{ image_test_vm_uri }} domstate {{ image_test_vm_name }}
+  register: _vm_state
+  changed_when: false
+  until: _vm_state.stdout is search('shut off')
+  retries: "{{ ((image_test_vm_shutdown_timeout | int) / 10) | int }}"
+  delay: 10
+  when: _vm_finalized | default(false) | bool
+
+- name: stop | Undefine the VM but keep its disk (the disk is the image)
+  ansible.builtin.shell: |
+    virsh -c {{ image_test_vm_uri }} destroy {{ image_test_vm_name }} >/dev/null 2>&1 || true
+    virsh -c {{ image_test_vm_uri }} undefine {{ image_test_vm_name }} --nvram 2>/dev/null \
+      || virsh -c {{ image_test_vm_uri }} undefine {{ image_test_vm_name }}
+  changed_when: true
+  failed_when: false
+
+- name: stop | Move the sealed disk back to the build directory
+  ansible.builtin.command: >-
+    mv {{ image_test_vm_pool_dir }}/{{ image_test_vm_name }}.qcow2
+    {{ image_work_dir }}/{{ _image_build_id }}/hardened.qcow2
+  changed_when: true
+  when: _vm_finalized | default(false) | bool
+
+- name: stop | Remove the disk of a VM that did not pass
+  ansible.builtin.file:
+    path: "{{ image_test_vm_pool_dir }}/{{ image_test_vm_name }}.qcow2"
+    state: absent
+  when: not (_vm_finalized | default(false) | bool)
+
+- name: stop | Remove the throwaway SSH key
+  ansible.builtin.file:
+    path: "{{ image_build_key_dir }}/{{ image_test_vm_name }}{{ item }}"
+    state: absent
+  loop: ["", ".pub"]
+  delegate_to: localhost
+  become: false

@@ -1,0 +1,27 @@
+{#
+  goss audit file for rhel_cis.
+  Only controls that are ENABLED in the role variables are included, so the
+  audit mirrors what the role is configured to enforce.
+
+  Each goss/section<N>.yml.j2 is plain goss YAML. They are merged here because
+  two sections can check the same file (e.g. /etc/shells) and goss allows each
+  file only once. Keep interpolated strings inside single quotes or ">-" blocks.
+#}
+{% set sections = {
+     'section1': cis_section1_initial_setup,
+     'section2': cis_section2_services,
+     'section3': cis_section3_network,
+     'section4': cis_section4_firewall,
+     'section5': cis_section5_access,
+     'section6': cis_section6_logging,
+     'section7': cis_section7_maintenance } %}
+{% set ns = namespace(goss={}) %}
+{% for name, enabled in sections.items() if enabled | bool %}
+{%   set text %}{% include 'goss/' ~ name ~ '.yml.j2' %}{% endset %}
+{#   drop resource types without any enabled check #}
+{%   set checks = text | from_yaml | dict2items | selectattr('value') | items2dict %}
+{%   set ns.goss = ns.goss | combine(checks, recursive=true) %}
+{% endfor %}
+{{ ansible_managed | comment }}
+# {{ cis_os.benchmark }} audit - Level {{ cis_level }} {{ cis_profile }} - enabled controls only
+{{ ns.goss | to_nice_yaml(indent=2, width=4096) }}

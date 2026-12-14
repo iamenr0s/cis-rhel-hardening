@@ -1,0 +1,443 @@
+---
+# =============================================================================
+# SECTION 5 - Access, authentication and authorization
+# =============================================================================
+
+# --- 5.1.x SSH server --------------------------------------------------------
+- name: 5.1.x | SSH server
+  when:
+    - cis_ssh | bool
+    - "'openssh-server' in ansible_facts.packages"
+  block:
+    - name: 5.1.1 | Ensure permissions on sshd_config
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: 5.1.1 | Find sshd_config drop-ins
+      ansible.builtin.find:
+        paths: /etc/ssh/sshd_config.d
+        patterns: "*.conf"
+      register: _cis_sshd_dropins
+
+    - name: 5.1.1 | Ensure permissions on sshd_config drop-ins
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      loop: "{{ _cis_sshd_dropins.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: 5.1.2/5.1.3 | Find SSH host keys
+      ansible.builtin.find:
+        paths: /etc/ssh
+        patterns: ["ssh_host_*_key", "ssh_host_*_key.pub"]
+      register: _cis_ssh_hostkeys
+
+    - name: 5.1.2 | Ensure permissions on SSH private host keys
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        owner: root
+        mode: "u-x,g-wx,o-rwx"
+      loop: "{{ _cis_ssh_hostkeys.files | rejectattr('path', 'search', '\\.pub$') | list }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: 5.1.3 | Ensure permissions on SSH public host keys
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        owner: root
+        group: root
+        mode: "u-x,go-wx"
+      loop: "{{ _cis_ssh_hostkeys.files | selectattr('path', 'search', '\\.pub$') | list }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: 5.1.x | Ensure sshd_config includes the drop-in directory
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: '^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf'
+        line: Include /etc/ssh/sshd_config.d/*.conf
+        insertbefore: BOF
+
+    - name: 5.1.x | Ensure the system crypto policy is not overridden for sshd
+      ansible.builtin.lineinfile:
+        path: /etc/sysconfig/sshd
+        regexp: '^\s*CRYPTO_POLICY\s*='
+        state: absent
+      notify: Restart sshd
+
+    - name: 5.1.x | Deploy hardened sshd settings and validate them
+      block:
+        - name: 5.1.4-5.1.22 | Write the sshd drop-in
+          ansible.builtin.template:
+            src: sshd-cis.conf.j2
+            dest: "{{ cis_ssh_dropin }}"
+            owner: root
+            group: root
+            mode: "0600"
+            backup: true
+          register: _cis_sshd_tpl
+
+        - name: 5.1.x | Validate the full sshd configuration  # noqa no-handler
+          ansible.builtin.command: /usr/sbin/sshd -t
+          changed_when: false
+          when: _cis_sshd_tpl is changed
+          notify: Restart sshd
+
+      rescue:
+        - name: 5.1.x | Restore the previous drop-in after a failed validation
+          ansible.builtin.copy:
+            src: "{{ _cis_sshd_tpl.backup_file }}"
+            dest: "{{ cis_ssh_dropin }}"
+            remote_src: true
+            mode: "0600"
+          when: _cis_sshd_tpl.backup_file is defined
+
+        - name: 5.1.x | Remove the new drop-in (there was no previous one)
+          ansible.builtin.file:
+            path: "{{ cis_ssh_dropin }}"
+            state: absent
+          when: _cis_sshd_tpl.backup_file is not defined
+
+        - name: 5.1.x | Stop - sshd rejected the configuration
+          ansible.builtin.fail:
+            msg: "sshd -t rejected the new configuration; the previous file was restored and sshd was NOT restarted."
+
+    - name: 5.1.7 | Report missing SSH access restrictions
+      ansible.builtin.set_fact:
+        _cis_findings: "{{ _cis_findings + ['5.1.7 No AllowUsers/AllowGroups/DenyUsers/DenyGroups configured for sshd'] }}"
+      when: >-
+        (cis_ssh_allow_users + cis_ssh_allow_groups + cis_ssh_deny_users + cis_ssh_deny_groups) | length == 0
+
+# --- 5.2.x sudo --------------------------------------------------------------
+- name: 5.2.x | sudo
+  when: cis_sudo | bool
+  block:
+    - name: 5.2.1 | Ensure sudo is installed
+      ansible.builtin.dnf:
+        name: sudo
+        state: present
+
+    - name: 5.2.2-5.2.6 | Configure sudo defaults
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/00-cis-hardening
+        content: |
+          # Managed by Ansible (rhel_cis) - CIS 5.2.2, 5.2.3, 5.2.6
+          Defaults use_pty
+          Defaults logfile="{{ cis_sudo_logfile }}"
+          Defaults timestamp_timeout={{ cis_sudo_timestamp_timeout }}
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: 5.2.4/5.2.5 | Look for NOPASSWD and !authenticate entries
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        grep -rEs '^[^#].*(NOPASSWD|!authenticate)' /etc/sudoers /etc/sudoers.d/ || true
+      args:
+        executable: /bin/bash
+      register: _cis_sudo_nopasswd
+      changed_when: false
+      check_mode: false
+
+    - name: 5.2.4/5.2.5 | Report sudo rules without re-authentication (not changed - would break automation)
+      ansible.builtin.set_fact:
+        _cis_findings: "{{ _cis_findings + ['5.2.4/5.2.5 sudo without password: ' ~ item] }}"
+      loop: "{{ _cis_sudo_nopasswd.stdout_lines | default([]) }}"
+
+- name: 5.2.7 | Ensure access to su is restricted
+  when: cis_restrict_su | bool
+  block:
+    - name: 5.2.7 | Ensure the su group exists
+      ansible.builtin.group:
+        name: "{{ cis_su_group }}"
+        state: present
+
+    - name: 5.2.7 | Add approved members to the su group
+      ansible.builtin.user:
+        name: "{{ item }}"
+        groups: "{{ cis_su_group }}"
+        append: true
+      loop: "{{ cis_su_group_members }}"
+
+    - name: 5.2.7 | Require su group membership in /etc/pam.d/su
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/su
+        regexp: '^\s*#?\s*auth\s+required\s+pam_wheel\.so'
+        line: "auth            required        pam_wheel.so use_uid group={{ cis_su_group }}"
+        insertafter: '^\s*auth\s+sufficient\s+pam_rootok\.so'
+
+# --- 5.3.x PAM ---------------------------------------------------------------
+- name: 5.3.x | PAM via authselect
+  when: cis_pam | bool
+  block:
+    - name: 5.3.1.x | Ensure PAM packages are installed
+      ansible.builtin.dnf:
+        name: [pam, authselect, libpwquality]
+        state: present
+
+    - name: 5.3.2.1 | Read the current authselect profile
+      ansible.builtin.command: authselect current --raw
+      register: _cis_authselect
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: 5.3.2.1 | Report systems not managed by authselect
+      ansible.builtin.set_fact:
+        _cis_findings: "{{ _cis_findings + ['5.3.2.x PAM is not managed by authselect; faillock/pwhistory/nullok were not configured'] }}"
+      when: _cis_authselect.rc != 0
+
+    - name: 5.3.2.x | Configure authselect features
+      when: _cis_authselect.rc == 0
+      block:
+        - name: 5.3.2.x | List features of the active profile
+          ansible.builtin.command: authselect list-features {{ _cis_authselect.stdout.split() | first }}
+          register: _cis_authselect_features
+          changed_when: false
+          check_mode: false
+
+        - name: 5.3.2.2-5.3.2.4 | Enable faillock, pwhistory and without-nullok
+          ansible.builtin.command: authselect enable-feature {{ item }}
+          loop: >-
+            {{ ['with-faillock', 'with-pwhistory']
+               + (['without-nullok'] if (cis_pam_disallow_nullok | bool) else []) }}
+          when:
+            - item in _cis_authselect_features.stdout_lines
+            - item not in _cis_authselect.stdout.split()
+          changed_when: true
+
+    - name: 5.3.3.1.x | Configure faillock
+      ansible.builtin.lineinfile:
+        path: /etc/security/faillock.conf
+        regexp: '^\s*#?\s*{{ item.key }}(\s*=.*)?$'
+        line: "{{ item.key }}{{ (' = ' ~ item.value) if item.value != '' else '' }}"
+        create: true
+        mode: "0644"
+      loop: >-
+        {{ [{'key': 'deny', 'value': cis_faillock_deny | string},
+            {'key': 'unlock_time', 'value': cis_faillock_unlock_time | string}]
+           + ([{'key': 'even_deny_root', 'value': ''},
+               {'key': 'root_unlock_time', 'value': cis_faillock_root_unlock_time | string}]
+              if (cis_faillock_even_deny_root | bool) else []) }}
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: 5.3.3.2.x | Ensure the pwquality drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/security/pwquality.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: 5.3.3.2.x | Configure password quality
+      ansible.builtin.copy:
+        dest: /etc/security/pwquality.conf.d/50-cis.conf
+        content: |
+          # Managed by Ansible (rhel_cis) - CIS 5.3.3.2.x
+          {% for k, v in cis_pwquality.items() %}
+          {{ k }} = {{ v }}
+          {% endfor %}
+          {% if cis_pwquality_enforce_for_root | bool %}
+          enforce_for_root
+          {% endif %}
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: 5.3.3.3.x | Report pam versions that ignore pwhistory.conf
+      ansible.builtin.set_fact:
+        _cis_findings: >-
+          {{ _cis_findings + ['5.3.3.3.x pam_pwhistory on this host does not read /etc/security/pwhistory.conf; '
+             ~ 'update pam (EL8 needs pam-1.3.1-24.el8 or later) - password history NOT configured'] }}
+      when: _cis_cap.pwhistory_conf != 'yes'
+
+    - name: 5.3.3.3.x | Configure password history
+      when: _cis_cap.pwhistory_conf == 'yes'
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwhistory.conf
+        regexp: '^\s*#?\s*{{ item.key }}(\s*=.*)?$'
+        line: "{{ item.key }}{{ (' = ' ~ item.value) if item.value != '' else '' }}"
+        create: true
+        mode: "0644"
+      loop: >-
+        {{ [{'key': 'remember', 'value': cis_pwhistory_remember | string}]
+           + ([{'key': 'enforce_for_root', 'value': ''}] if (cis_pwhistory_enforce_for_root | bool) else []) }}
+      loop_control:
+        label: "{{ item.key }}"
+
+# --- 5.4.1.x Shadow password suite -------------------------------------------
+- name: 5.4.1.x | Password aging and hashing defaults
+  when: cis_password_aging | bool
+  block:
+    - name: 5.4.1.1-5.4.1.4 | Configure /etc/login.defs
+      ansible.builtin.lineinfile:
+        path: /etc/login.defs
+        regexp: '^\s*#?\s*{{ item.key }}\s'
+        line: "{{ item.key }}\t{{ item.value }}"
+      loop:
+        - { key: PASS_MAX_DAYS, value: "{{ cis_pass_max_days }}" }
+        - { key: PASS_MIN_DAYS, value: "{{ cis_pass_min_days }}" }
+        - { key: PASS_WARN_AGE, value: "{{ cis_pass_warn_age }}" }
+        - { key: ENCRYPT_METHOD, value: "{{ cis_password_hash }}" }
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: 5.4.1.5 | Ensure inactive password lock for new users
+      ansible.builtin.lineinfile:
+        path: /etc/default/useradd
+        regexp: '^\s*INACTIVE\s*='
+        line: "INACTIVE={{ cis_inactive_days }}"
+
+    - name: 5.4.1.x | Read shadow entries
+      ansible.builtin.getent:
+        database: shadow
+
+    - name: 5.4.1.x | Apply password aging to existing users with passwords
+      ansible.builtin.command: >-
+        chage --mindays {{ cis_pass_min_days }} --maxdays {{ cis_pass_max_days }}
+        --warndays {{ cis_pass_warn_age }} --inactive {{ cis_inactive_days }} {{ item.key | quote }}
+      loop: "{{ ansible_facts.getent_shadow | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - cis_password_aging_existing_users | bool
+        - item.key not in cis_password_aging_exclude_users
+        - item.value[0] is match('^\$')
+        - >-
+          (item.value[2] | string) != (cis_pass_min_days | string)
+          or (item.value[3] | string) != (cis_pass_max_days | string)
+          or (item.value[4] | string) != (cis_pass_warn_age | string)
+          or (item.value[5] | string) != (cis_inactive_days | string)
+      changed_when: true
+
+    - name: 5.4.1.6 | Report users whose last password change is in the future
+      ansible.builtin.set_fact:
+        _cis_findings: "{{ _cis_findings + ['5.4.1.6 Last password change in the future: ' ~ item.key] }}"
+      loop: "{{ ansible_facts.getent_shadow | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - item.value[1] | default('') is match('^[0-9]+$')
+        - (item.value[1] | int) > ((ansible_facts.date_time.epoch | int) // 86400)
+
+- name: 5.4.1.x | Report existing users not covered by aging policy
+  ansible.builtin.set_fact:
+    _cis_findings: "{{ _cis_findings + ['5.4.1.x Password aging only applied to NEW passwords (cis_password_aging_existing_users=false)'] }}"
+  when:
+    - cis_password_aging | bool
+    - not (cis_password_aging_existing_users | bool)
+
+# --- 5.4.2.x Root and system accounts ----------------------------------------
+- name: 5.4.2.x | Read passwd entries
+  ansible.builtin.getent:
+    database: passwd
+
+- name: 5.4.2.1 | Report accounts other than root with UID 0
+  ansible.builtin.set_fact:
+    _cis_findings: "{{ _cis_findings + ['5.4.2.1 Account with UID 0: ' ~ item.key] }}"
+  loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - item.key != 'root'
+    - item.value[1] | string == '0'
+
+- name: 5.4.2.6 | Ensure root user umask is configured
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: '^\s*umask\s+'
+    line: umask 0027
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [/root/.bash_profile, /root/.bashrc]
+  when: cis_root_umask | bool
+
+- name: 5.4.2.7 | Ensure system accounts do not have a valid login shell
+  ansible.builtin.user:
+    name: "{{ item.key }}"
+    shell: /usr/sbin/nologin
+  loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - cis_system_accounts_nologin | bool
+    - item.key not in cis_system_accounts_shell_exceptions
+    - (item.value[1] | int) < (_cis_uid_min | int)
+    - item.value[5] not in cis_nologin_shells
+
+- name: 5.4.2.8 | Read shadow entries for locking
+  ansible.builtin.getent:
+    database: shadow
+  when: cis_lock_accounts_without_shell | bool
+
+- name: 5.4.2.8 | Ensure accounts without a valid login shell are locked
+  ansible.builtin.command: usermod -L {{ item.key | quote }}
+  loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - cis_lock_accounts_without_shell | bool
+    - item.key != 'root'
+    - item.value[5] in cis_nologin_shells
+    - item.key in ansible_facts.getent_shadow
+    - not (ansible_facts.getent_shadow[item.key][0] is match('^[!*]'))
+  changed_when: true
+
+# --- 5.4.3.x User environment ------------------------------------------------
+- name: 5.4.3.1 | Ensure nologin is not listed in /etc/shells
+  ansible.builtin.lineinfile:
+    path: /etc/shells
+    regexp: '/nologin$'
+    state: absent
+  when: cis_remove_nologin_from_shells | bool
+
+- name: 5.4.3.2 | Ensure default user shell timeout is configured
+  ansible.builtin.copy:
+    dest: /etc/profile.d/50-cis-tmout.sh
+    content: |
+      # Managed by Ansible (rhel_cis) - CIS 5.4.3.2
+      if ! readonly -p 2>/dev/null | grep -q ' TMOUT='; then
+        TMOUT={{ cis_shell_tmout }}
+        readonly TMOUT
+        export TMOUT
+      fi
+    owner: root
+    group: root
+    mode: "0644"
+  when: cis_shell_timeout | bool
+
+- name: 5.4.3.3 | Ensure default user umask is configured
+  when: cis_default_umask | bool
+  block:
+    - name: 5.4.3.3 | Set UMASK in /etc/login.defs
+      ansible.builtin.lineinfile:
+        path: /etc/login.defs
+        regexp: '^\s*UMASK\s'
+        line: "UMASK\t\t{{ cis_umask_value }}"
+
+    - name: 5.4.3.3 | Set umask in profile.d
+      ansible.builtin.copy:
+        dest: /etc/profile.d/50-cis-umask.sh
+        content: |
+          # Managed by Ansible (rhel_cis) - CIS 5.4.3.3
+          umask {{ cis_umask_value }}
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: 5.4.3.3 | Replace weaker umask values in system shell files
+      ansible.builtin.replace:
+        path: "{{ item }}"
+        regexp: '^(\s*umask\s+)0?[0-7]{3}\s*$'
+        replace: '\g<1>{{ cis_umask_value }}'
+      loop: [/etc/bashrc, /etc/profile]

@@ -1,0 +1,155 @@
+{# Section 5 - Access, authentication and authorization #}
+{% set check_ssh = cis_ssh | bool and 'openssh-server' in ansible_facts.packages %}
+package:
+{% if cis_sudo | bool %}
+  sudo: {installed: true, title: 'CIS 5.2.1 - sudo installed'}
+{% endif %}
+
+file:
+{% if check_ssh %}
+  /etc/ssh/sshd_config:
+    title: 'CIS 5.1.1 - sshd_config 0600 root:root'
+    exists: true
+    mode: '0600'
+    owner: root
+    group: root
+{% endif %}
+{% if cis_sudo | bool %}
+  /etc/sudoers.d/00-cis-hardening:
+    title: 'CIS 5.2.2/5.2.3/5.2.6 - sudo use_pty, logfile and timeout'
+    exists: true
+    mode: '0440'
+    contents:
+      - '/^Defaults[[:space:]]+use_pty/'
+      - '/^Defaults[[:space:]]+logfile=/'
+      - '/^Defaults[[:space:]]+timestamp_timeout=/'
+{% endif %}
+{% if cis_restrict_su | bool %}
+  /etc/pam.d/su:
+    title: 'CIS 5.2.7 - su restricted to group {{ cis_su_group }}'
+    exists: true
+    contents: ['/^auth[[:space:]]+required[[:space:]]+pam_wheel[.]so.*use_uid.*group={{ cis_su_group }}/']
+{% endif %}
+{% if cis_pam | bool %}
+  /etc/security/faillock.conf:
+    title: 'CIS 5.3.3.1.x - faillock deny/unlock_time'
+    exists: true
+    contents:
+      - '/^deny = {{ cis_faillock_deny }}$/'
+      - '/^unlock_time = {{ cis_faillock_unlock_time }}$/'
+{%   if cis_faillock_even_deny_root | bool %}
+      - '/^even_deny_root$/'
+{%   endif %}
+  /etc/security/pwquality.conf.d/50-cis.conf:
+    title: 'CIS 5.3.3.2.x - password quality'
+    exists: true
+    contents:
+{%   for key in cis_pwquality %}
+      - '/^{{ key }} = /'
+{%   endfor %}
+{%   if cis_pwquality_enforce_for_root | bool %}
+      - '/^enforce_for_root$/'
+{%   endif %}
+{%   if _cis_cap.pwhistory_conf | default('yes') == 'yes' %}
+  /etc/security/pwhistory.conf:
+    title: 'CIS 5.3.3.3.x - password history'
+    exists: true
+    contents: ['/^remember = {{ cis_pwhistory_remember }}$/']
+{%   endif %}
+{% endif %}
+{% if cis_password_aging | bool %}
+  /etc/login.defs:
+    title: 'CIS 5.4.1.x - password aging and hashing'
+    exists: true
+    contents:
+      - '/^PASS_MAX_DAYS[[:space:]]+{{ cis_pass_max_days }}$/'
+      - '/^PASS_MIN_DAYS[[:space:]]+{{ cis_pass_min_days }}$/'
+      - '/^PASS_WARN_AGE[[:space:]]+{{ cis_pass_warn_age }}$/'
+      - '/^ENCRYPT_METHOD[[:space:]]+{{ cis_password_hash }}$/'
+{%   if cis_default_umask | bool %}
+      - '/^UMASK[[:space:]]+{{ cis_umask_value }}$/'
+{%   endif %}
+  /etc/default/useradd:
+    title: 'CIS 5.4.1.5 - inactive password lock'
+    exists: true
+    contents: ['/^INACTIVE={{ cis_inactive_days }}$/']
+{% endif %}
+{% if cis_remove_nologin_from_shells | bool %}
+  /etc/shells:
+    title: 'CIS 5.4.3.1 - nologin not in /etc/shells'
+    exists: true
+    contents: ['!/nologin/']
+{% endif %}
+{% if cis_shell_timeout | bool %}
+  /etc/profile.d/50-cis-tmout.sh:
+    title: 'CIS 5.4.3.2 - shell timeout'
+    exists: true
+    contents: ['/TMOUT={{ cis_shell_tmout }}$/', '/readonly TMOUT/', '/export TMOUT/']
+{% endif %}
+{% if cis_default_umask | bool %}
+  /etc/profile.d/50-cis-umask.sh:
+    title: 'CIS 5.4.3.3 - default umask'
+    exists: true
+    contents: ['/^umask {{ cis_umask_value }}$/']
+{% endif %}
+
+command:
+{% if check_ssh %}
+  sshd-effective-config:
+    title: 'CIS 5.1.4-5.1.22 - sshd effective configuration'
+    exec: /usr/sbin/sshd -T
+    exit-status: 0
+    timeout: 10000
+    stdout:
+      - '/^banner {{ cis_ssh_banner }}$/'
+      - '/^clientaliveinterval {{ cis_ssh_client_alive_interval }}$/'
+      - '/^clientalivecountmax {{ cis_ssh_client_alive_count_max }}$/'
+      - '/^hostbasedauthentication no$/'
+      - '/^ignorerhosts yes$/'
+      - '/^logingracetime {{ cis_ssh_login_grace_time }}$/'
+      - '/^loglevel {{ cis_ssh_log_level | upper }}$/'
+      - '/^maxauthtries {{ cis_ssh_max_auth_tries }}$/'
+      - '/^maxstartups {{ cis_ssh_max_startups }}$/'
+      - '/^maxsessions {{ cis_ssh_max_sessions }}$/'
+      - '/^permitemptypasswords no$/'
+      - '/^permitrootlogin {{ cis_ssh_permit_root_login }}$/'
+      - '/^permituserenvironment no$/'
+      - '/^usepam yes$/'
+{%   if cis_ssh_disable_forwarding | bool %}
+      - '/^disableforwarding yes$/'
+{%   endif %}
+{%   if cis_ssh_disable_gssapi | bool %}
+      - '/^gssapiauthentication no$/'
+{%   endif %}
+{%   if cis_ssh_allow_users + cis_ssh_allow_groups + cis_ssh_deny_users + cis_ssh_deny_groups %}
+      - '/^(allowusers|allowgroups|denyusers|denygroups) /'
+{%   endif %}
+      - '!/^ciphers .*-cbc/'
+      - '!/^macs .*(hmac-md5|umac-64|-96)/'
+  sshd-hostkey-perms:
+    title: 'CIS 5.1.2/5.1.3 - SSH host key permissions'
+    exec: >-
+      find /etc/ssh -name 'ssh_host_*_key' -perm /0137 ; find /etc/ssh -name 'ssh_host_*_key.pub' -perm /0133
+    exit-status: 0
+    stdout: ['!/ssh_host_/']
+{% endif %}
+{% if cis_pam | bool %}
+  authselect-features:
+    title: 'CIS 5.3.2.x - authselect faillock/pwhistory{{ '/without-nullok' if cis_pam_disallow_nullok | bool else '' }}'
+    exec: authselect current --raw
+    exit-status: 0
+    stdout:
+      - '/with-faillock/'
+      - '/with-pwhistory/'
+{%   if cis_pam_disallow_nullok | bool %}
+      - '/without-nullok/'
+{%   endif %}
+{% endif %}
+{% if cis_system_accounts_nologin | bool %}
+  system-accounts-nologin:
+    title: 'CIS 5.4.2.7 - system accounts have no login shell'
+    exec: >-
+      awk -F: -v m={{ _cis_uid_min }} '($3 < m && $1 !~ /^({{ cis_system_accounts_shell_exceptions | join('|') }})$/ && $7 !~ /(nologin|false)$/) {print $1}' /etc/passwd
+    exit-status: 0
+    stdout: ['!/./']
+{% endif %}

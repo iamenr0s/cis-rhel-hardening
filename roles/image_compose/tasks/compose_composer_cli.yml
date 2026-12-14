@@ -1,0 +1,81 @@
+---
+- name: compose_composer_cli | Push the blueprint (composer-cli)
+  ansible.builtin.command: composer-cli blueprints push {{ image_work_dir }}/{{ _image_build_id }}/blueprint.toml
+  changed_when: true
+
+- name: compose_composer_cli | Resolve blueprint dependencies (fails early on missing packages/repos)
+  ansible.builtin.command: composer-cli blueprints depsolve {{ image_name | quote }}
+  register: _image_depsolve
+  changed_when: false
+  failed_when: >-
+    _image_depsolve.rc != 0
+    or 'ERROR' in _image_depsolve.stdout
+    or 'ERROR' in _image_depsolve.stderr
+
+- name: compose_composer_cli | Start the compose
+  ansible.builtin.command: >-
+    composer-cli compose start --size {{ (image_disk_size_gib | int) * 1024 }}
+    {{ image_name | quote }} qcow2
+  register: _image_compose_start
+  changed_when: true
+
+- name: compose_composer_cli | Record the compose id
+  ansible.builtin.set_fact:
+    _image_compose_id: "{{ _image_compose_start.stdout | regex_search('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}') }}"
+
+- name: compose_composer_cli | Check the compose was queued
+  ansible.builtin.assert:
+    that: _image_compose_id | length == 36
+    fail_msg: "Could not read the compose id from: {{ _image_compose_start.stdout }} {{ _image_compose_start.stderr }}"
+    quiet: true
+
+- name: compose_composer_cli | Wait for the compose to finish (this takes a while)
+  ansible.builtin.command: composer-cli compose info {{ _image_compose_id }}
+  register: _image_compose_info
+  changed_when: false
+  until: _image_compose_info.stdout is search('\b(FINISHED|FAILED)\b')
+  retries: "{{ ((image_compose_timeout | int) / (image_compose_poll_interval | int)) | int }}"
+  delay: "{{ image_compose_poll_interval }}"
+
+- name: compose_composer_cli | Handle a failed compose
+  when: _image_compose_info.stdout is search('\bFAILED\b')
+  block:
+    - name: compose_composer_cli | Download the compose logs
+      ansible.builtin.command: composer-cli compose logs {{ _image_compose_id }}
+      args:
+        chdir: "{{ image_work_dir }}/{{ _image_build_id }}"
+      changed_when: true
+      failed_when: false
+
+    - name: compose_composer_cli | Stop - the compose failed
+      ansible.builtin.fail:
+        msg: >-
+          Compose {{ _image_compose_id }} FAILED. Logs were saved in
+          {{ image_work_dir }}/{{ _image_build_id }}/ on {{ inventory_hostname }}.
+
+- name: compose_composer_cli | Download the image
+  ansible.builtin.command: composer-cli compose image {{ _image_compose_id }}
+  args:
+    chdir: "{{ image_work_dir }}/{{ _image_build_id }}"
+  changed_when: true
+
+- name: compose_composer_cli | Find the downloaded image
+  ansible.builtin.find:
+    paths: "{{ image_work_dir }}/{{ _image_build_id }}"
+    patterns: "{{ _image_compose_id }}*.qcow2"
+  register: _image_downloaded
+
+- name: compose_composer_cli | Rename it to base.qcow2
+  ansible.builtin.command: >-
+    mv {{ (_image_downloaded.files | first).path | quote }}
+    {{ image_work_dir }}/{{ _image_build_id }}/base.qcow2
+  changed_when: true
+
+- name: compose_composer_cli | Remove the compose from the image builder queue
+  ansible.builtin.command: composer-cli compose delete {{ _image_compose_id }}
+  changed_when: true
+  when: image_compose_delete_after_download | bool
+
+- name: compose_composer_cli | Record the base image path
+  ansible.builtin.set_fact:
+    image_base_image: "{{ image_work_dir }}/{{ _image_build_id }}/base.qcow2"

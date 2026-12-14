@@ -1,0 +1,96 @@
+---
+argument_specs:
+  main:
+    short_description: Build a base OS image with RHEL image builder
+    description:
+      - Every option has a default, explained in defaults/main.yml.
+    options:
+      image_name:
+        description: Name of the image.
+        type: str
+      image_version:
+        description: Version of the image.
+        type: str
+      image_build_id:
+        description: Unique id of the build, used in file, VM and template names.
+        type: str
+      image_target:
+        description: Platform to build for, a key of image_target_profiles.
+        type: str
+      image_distro:
+        description: OS release to build, for example rhel-9.6. Empty uses the release of the build host.
+        type: str
+      image_builder_backend:
+        description: Image builder command to use. auto picks the one that fits the build host.
+        type: str
+        choices:
+          - auto
+          - composer-cli
+          - image-builder
+      image_builder_install:
+        description: Install the image builder packages if they are missing.
+        type: bool
+      image_work_dir:
+        description: Directory on the build host for build files. Set it in inventory because several roles use
+          it.
+        type: str
+      image_compose_timeout:
+        description: Seconds allowed for the compose.
+        type: int
+      image_compose_poll_interval:
+        description: Seconds between checks on the compose.
+        type: int
+      image_compose_delete_after_download:
+        description: Delete the compose from the composer-cli queue after downloading it.
+        type: bool
+      image_disk_size_gib:
+        description: Disk size of the image in GiB. Only used by composer-cli.
+        type: int
+      image_filesystems:
+        description: Mount points and their minimum sizes.
+        type: list
+        elements: dict
+      image_filesystem_size_key:
+        description: Blueprint key for the filesystem size. Older versions need size, with bytes.
+        type: str
+      image_packages:
+        description: Packages installed in every image.
+        type: list
+        elements: str
+      image_packages_extra:
+        description: Packages to add to image_packages.
+        type: list
+        elements: str
+      image_timezone:
+        description: Time zone of the image.
+        type: str
+      image_ntp_servers:
+        description: NTP servers of the image. Empty keeps the distribution's configuration.
+        type: list
+        elements: str
+      image_locale:
+        description: Locale of the image.
+        type: str
+      image_keyboard:
+        description: Keyboard layout of the image.
+        type: str
+      image_kernel_append:
+        description: Kernel arguments added to the image.
+        type: str
+      image_services_enabled:
+        description: Services enabled in every image.
+        type: list
+        elements: str
+      image_services_disabled:
+        description: Services disabled in every image.
+        type: list
+        elements: str
+      image_openscap_remediation:
+        description: Also apply the SCAP CIS remediation at build time. It can conflict with rhel_cis.
+        type: bool
+      image_openscap_profile:
+        description: SCAP profile used by image_openscap_remediation.
+        type: str
+      image_target_profiles:
+        description: Packages, services, output formats and publishing method of each platform.
+        type: dict

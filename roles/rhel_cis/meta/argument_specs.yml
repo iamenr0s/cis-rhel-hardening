@@ -1,0 +1,582 @@
+---
+argument_specs:
+  main:
+    short_description: Apply or audit CIS hardening on RHEL 8, 9 and 10 family hosts
+    description:
+      - Every option has a default, explained in defaults/main.yml.
+    options:
+      cis_level:
+        description: CIS level to apply. Level 2 includes everything in Level 1.
+        type: int
+        choices:
+          - 1
+          - 2
+      cis_profile:
+        description: CIS profile to apply.
+        type: str
+        choices:
+          - server
+          - workstation
+      cis_accept_risk:
+        description: Must be true before the role changes a host. Not needed for check mode or audit-only runs.
+        type: bool
+      cis_remediate:
+        description: Run the tasks that change the host.
+        type: bool
+      cis_run_audit:
+        description: Run the goss audit after remediation.
+        type: bool
+      cis_allow_reboot:
+        description: Reboot at the end of the run when a change needs it.
+        type: bool
+      cis_reboot_timeout:
+        description: Seconds to wait for the host to come back after a reboot.
+        type: int
+      cis_lockout_protection:
+        description: Stop if the SSH settings would lock out the account Ansible connects as. Keep this on.
+        type: bool
+      cis_supported_versions:
+        description: Major OS versions the role accepts.
+        type: list
+        elements: str
+      cis_supported_distributions:
+        description: Distributions the role accepts, as reported by ansible_facts.distribution.
+        type: list
+        elements: str
+      cis_section1_initial_setup:
+        description: Run section 1, initial setup.
+        type: bool
+      cis_section2_services:
+        description: Run section 2, services.
+        type: bool
+      cis_section3_network:
+        description: Run section 3, network.
+        type: bool
+      cis_section4_firewall:
+        description: Run section 4, host based firewall.
+        type: bool
+      cis_section5_access:
+        description: Run section 5, access, authentication and authorization.
+        type: bool
+      cis_section6_logging:
+        description: Run section 6, logging and auditing.
+        type: bool
+      cis_section7_maintenance:
+        description: Run section 7, system maintenance.
+        type: bool
+      cis_disable_fs_modules_l1:
+        description: Disable the modules in cis_fs_modules_l1 (1.1.1.x).
+        type: bool
+      cis_fs_modules_l1:
+        description: Level 1 filesystem kernel modules to disable.
+        type: list
+        elements: str
+      cis_disable_fs_modules_l2:
+        description: Disable the modules in cis_fs_modules_l2 (1.1.1.x). Some clouds need udf for provisioning.
+        type: bool
+      cis_fs_modules_l2:
+        description: Level 2 filesystem kernel modules to disable.
+        type: list
+        elements: str
+      cis_disable_usb_storage:
+        description: Disable the usb-storage module. USB disks stop working.
+        type: bool
+      cis_disable_overlay:
+        description: Disable the overlay module. Breaks podman, docker, containerd and Kubernetes.
+        type: bool
+      cis_partition_mount_options:
+        description: Add the options in cis_partitions to existing fstab entries (1.1.2.x).
+        type: bool
+      cis_partition_remount:
+        description: Remount immediately after fstab changes instead of waiting for a reboot.
+        type: bool
+      cis_partitions:
+        description: Mount points and the options each must have. Partitions are never created.
+        type: list
+        elements: dict
+      cis_dev_shm_fstab_entry:
+        description: Add a hardened /dev/shm entry to fstab if there is none.
+        type: bool
+      cis_dnf_gpgcheck:
+        description: Turn on package signature checking for dnf (1.2.1.2).
+        type: bool
+      cis_dnf_repo_gpgcheck:
+        description: Turn on repository metadata signature checking (1.2.1.3). Breaks repositories with unsigned
+          metadata.
+        type: bool
+      cis_apply_updates:
+        description: Upgrade all packages (1.2.2.1).
+        type: bool
+      cis_selinux:
+        description: Manage SELinux (1.3.1.x).
+        type: bool
+      cis_selinux_policy:
+        description: SELinux policy to use.
+        type: str
+      cis_selinux_state:
+        description: SELinux mode, enforcing or permissive. Hosts with SELinux disabled go to permissive first and
+          need a relabel.
+        type: str
+      cis_remove_mcstrans:
+        description: Remove the mcstrans package (1.3.1.7).
+        type: bool
+      cis_remove_setroubleshoot:
+        description: Remove the setroubleshoot package (1.3.1.8).
+        type: bool
+      cis_grub_password_hash:
+        description: Bootloader password hash from grub2-mkpasswd-pbkdf2 (1.4.1). Keep it in Ansible Vault. Empty
+          skips the control.
+        type: str
+        no_log: true
+      cis_grub_config_permissions:
+        description: Restrict access to the GRUB configuration files (1.4.2).
+        type: bool
+      cis_aslr:
+        description: Enable address space layout randomization (1.5.1).
+        type: bool
+      cis_ptrace_scope:
+        description: Restrict ptrace to child processes (1.5.2).
+        type: bool
+      cis_core_dumps_restricted:
+        description: Disable core dumps (1.5.3, 1.5.4).
+        type: bool
+      cis_remove_prelink:
+        description: Undo prelinking and remove prelink (1.5.5).
+        type: bool
+      cis_disable_abrt:
+        description: Stop and mask automatic error reporting (1.5.6).
+        type: bool
+      cis_crypto_policy:
+        description: Manage the system-wide crypto policy (1.6.x). Old SSH and TLS clients may stop connecting.
+        type: bool
+      cis_crypto_policy_base:
+        description: Base crypto policy. LEGACY is refused.
+        type: str
+      cis_crypto_subpolicies:
+        description: Sub-policies added to the base policy.
+        type: list
+        elements: str
+      cis_banners:
+        description: Install the login banners (1.7.x).
+        type: bool
+      cis_manage_motd:
+        description: Also write cis_banner_text to /etc/motd.
+        type: bool
+      cis_banner_text:
+        description: Text of the login banners.
+        type: str
+      cis_remove_gdm:
+        description: Remove the GNOME Display Manager (1.8.1). Removes the graphical login.
+        type: bool
+      cis_gdm_banner:
+        description: Show the banner on the GDM login screen (1.8.2).
+        type: bool
+      cis_gdm_disable_user_list:
+        description: Hide the user list on the GDM login screen (1.8.3).
+        type: bool
+      cis_gdm_screen_lock:
+        description: Lock idle GNOME sessions (1.8.4, 1.8.5).
+        type: bool
+      cis_gdm_idle_delay:
+        description: Seconds before a GNOME session counts as idle. CIS maximum is 900.
+        type: int
+      cis_gdm_lock_delay:
+        description: Seconds between the screen blanking and locking. CIS maximum is 5.
+        type: int
+      cis_gdm_disable_automount:
+        description: Stop GNOME mounting removable media automatically (1.8.6, 1.8.7).
+        type: bool
+      cis_gdm_autorun_never:
+        description: Stop GNOME running programs from removable media (1.8.8, 1.8.9).
+        type: bool
+      cis_gdm_disable_xdmcp:
+        description: Turn off remote graphical login over XDMCP (1.8.10).
+        type: bool
+      cis_unneeded_services_manage:
+        description: Stop the services in cis_unneeded_services (2.1.x).
+        type: bool
+      cis_unneeded_service_action:
+        description: mask stops and masks the units. remove also removes the packages and possibly their dependants.
+        type: str
+        choices:
+          - mask
+          - remove
+      cis_services_required:
+        description: Ids from cis_unneeded_services to leave running, for example web-server.
+        type: list
+        elements: str
+      cis_unneeded_services:
+        description: Services to stop, each with its id, level, units and packages.
+        type: list
+        elements: dict
+      cis_remove_xorg:
+        description: Remove the X server (2.1.20). May remove graphical packages.
+        type: bool
+      cis_mta_local_only:
+        description: Make postfix listen on loopback only (2.1.21).
+        type: bool
+      cis_remove_client_packages:
+        description: Remove the packages in cis_client_packages (2.2.x).
+        type: bool
+      cis_client_packages:
+        description: Insecure client packages to remove, each with its name and level.
+        type: list
+        elements: dict
+      cis_chrony:
+        description: Install and configure chrony (2.3.x).
+        type: bool
+      cis_chrony_servers:
+        description: Time servers to add. Empty keeps the distribution's configuration.
+        type: list
+        elements: str
+      cis_chrony_remove_default_pool:
+        description: Remove the default NTP pool when cis_chrony_servers is set.
+        type: bool
+      cis_cron:
+        description: Restrict cron and at (2.4.x).
+        type: bool
+      cis_cron_allow_users:
+        description: Only these users can create cron jobs.
+        type: list
+        elements: str
+      cis_at_allow_users:
+        description: Only these users can create at jobs.
+        type: list
+        elements: str
+      cis_disable_ipv6:
+        description: Disable IPv6 on the kernel command line (3.1.1). Not recommended unless nothing uses it.
+        type: bool
+      cis_disable_wireless:
+        description: Turn off wireless interfaces (3.1.2).
+        type: bool
+      cis_disable_bluetooth:
+        description: Stop and mask bluetooth (3.1.3).
+        type: bool
+      cis_disable_net_modules:
+        description: Disable the modules in cis_net_modules (3.2.x).
+        type: bool
+      cis_net_modules:
+        description: Network protocol kernel modules to disable.
+        type: list
+        elements: str
+      cis_network_sysctl:
+        description: Apply the network kernel parameters (3.3.x).
+        type: bool
+      cis_disable_ip_forwarding:
+        description: Turn off IP forwarding (3.3.1). Breaks routers, VPN gateways, container hosts and Kubernetes
+          nodes.
+        type: bool
+      cis_sysctl_ipv4:
+        description: IPv4 kernel parameters and their values. Strict rp_filter can break multi-homed hosts.
+        type: dict
+      cis_sysctl_ipv6:
+        description: IPv6 kernel parameters and their values.
+        type: dict
+      cis_firewall:
+        description: Install and enable firewalld (section 4). Blocks every port that is not allowed below.
+        type: bool
+      cis_firewall_default_zone:
+        description: Default firewalld zone, where the allowed services and ports are opened.
+        type: str
+      cis_firewall_allowed_services:
+        description: firewalld services to keep open. ssh is always included.
+        type: list
+        elements: str
+      cis_firewall_allowed_ports:
+        description: Ports to keep open, for example 8443/tcp.
+        type: list
+        elements: str
+      cis_firewall_loopback_rules:
+        description: Trust loopback and drop spoofed loopback traffic (4.2.2).
+        type: bool
+      cis_ssh:
+        description: Harden the SSH server (5.1.x).
+        type: bool
+      cis_ssh_dropin:
+        description: Path of the sshd drop-in file. It must sort before 50-redhat.conf.
+        type: str
+      cis_ssh_allow_users:
+        description: If set, only these users can log in over SSH. Lockout risk.
+        type: list
+        elements: str
+      cis_ssh_allow_groups:
+        description: If set, only members of these groups can log in over SSH. Lockout risk.
+        type: list
+        elements: str
+      cis_ssh_deny_users:
+        description: Users that cannot log in over SSH.
+        type: list
+        elements: str
+      cis_ssh_deny_groups:
+        description: Groups whose members cannot log in over SSH.
+        type: list
+        elements: str
+      cis_ssh_banner:
+        description: File shown before SSH login.
+        type: str
+      cis_ssh_client_alive_interval:
+        description: Seconds without client traffic before sshd checks the connection.
+        type: int
+      cis_ssh_client_alive_count_max:
+        description: Unanswered checks before sshd disconnects the client.
+        type: int
+      cis_ssh_login_grace_time:
+        description: Seconds allowed to complete an SSH login.
+        type: int
+      cis_ssh_log_level:
+        description: sshd log level, INFO or VERBOSE.
+        type: str
+      cis_ssh_max_auth_tries:
+        description: Authentication attempts allowed per connection.
+        type: int
+      cis_ssh_max_startups:
+        description: Limit on unauthenticated connections, as start:rate:full.
+        type: str
+      cis_ssh_max_sessions:
+        description: Sessions allowed per connection.
+        type: int
+      cis_ssh_permit_root_login:
+        description: sshd PermitRootLogin value. Quote "no". Locks out anyone who logs in as root.
+        type: str
+      cis_ssh_disable_forwarding:
+        description: Turn off all SSH forwarding. Breaks jump hosts and tunnels.
+        type: bool
+      cis_ssh_disable_gssapi:
+        description: Turn off GSSAPI (Kerberos) SSH authentication.
+        type: bool
+      cis_ssh_ciphers:
+        description: SSH ciphers. Empty leaves them to the crypto policy.
+        type: list
+        elements: str
+      cis_ssh_macs:
+        description: SSH MACs. Empty leaves them to the crypto policy.
+        type: list
+        elements: str
+      cis_ssh_kex:
+        description: SSH key exchange algorithms. Empty leaves them to the crypto policy.
+        type: list
+        elements: str
+      cis_sudo:
+        description: Install and harden sudo (5.2.x).
+        type: bool
+      cis_sudo_logfile:
+        description: File where sudo logs commands.
+        type: str
+      cis_sudo_timestamp_timeout:
+        description: Minutes before sudo asks for the password again.
+        type: int
+      cis_restrict_su:
+        description: Allow su only for members of cis_su_group (5.2.7).
+        type: bool
+      cis_su_group:
+        description: Group whose members can use su.
+        type: str
+      cis_su_group_members:
+        description: Users to add to cis_su_group. Empty means only root can use su.
+        type: list
+        elements: str
+      cis_pam:
+        description: Configure PAM through authselect (5.3.x). Wrong passwords then lock accounts.
+        type: bool
+      cis_faillock_deny:
+        description: Failed logins before an account is locked.
+        type: int
+      cis_faillock_unlock_time:
+        description: Seconds before a locked account is unlocked.
+        type: int
+      cis_faillock_even_deny_root:
+        description: Also lock root after failed logins. Lockout risk.
+        type: bool
+      cis_faillock_root_unlock_time:
+        description: Seconds before a locked root account is unlocked.
+        type: int
+      cis_pwquality:
+        description: pwquality settings and their values.
+        type: dict
+      cis_pwquality_enforce_for_root:
+        description: Apply the password quality rules to root too.
+        type: bool
+      cis_pwhistory_remember:
+        description: Previous passwords that cannot be reused.
+        type: int
+      cis_pwhistory_enforce_for_root:
+        description: Apply the password history to root too.
+        type: bool
+      cis_pam_disallow_nullok:
+        description: Refuse logins with an empty password.
+        type: bool
+      cis_password_aging:
+        description: Set the password aging and hashing defaults (5.4.1.x).
+        type: bool
+      cis_pass_max_days:
+        description: Days before a password must be changed.
+        type: int
+      cis_pass_min_days:
+        description: Days before a password can be changed again.
+        type: int
+      cis_pass_warn_age:
+        description: Days of warning before a password expires.
+        type: int
+      cis_password_hash:
+        description: Password hashing method, SHA512 or YESCRYPT. YESCRYPT is only accepted on EL10.
+        type: str
+      cis_inactive_days:
+        description: Days after expiry before the account is locked.
+        type: int
+      cis_password_aging_existing_users:
+        description: Also apply aging to existing users. Those with old passwords must change them at once.
+        type: bool
+      cis_password_aging_exclude_users:
+        description: Existing users whose aging is never changed.
+        type: list
+        elements: str
+      cis_root_umask:
+        description: Set a restrictive umask for root (5.4.2.6).
+        type: bool
+      cis_system_accounts_nologin:
+        description: Give system accounts a nologin shell (5.4.2.7).
+        type: bool
+      cis_system_accounts_shell_exceptions:
+        description: System accounts that keep their login shell, for example postgres.
+        type: list
+        elements: str
+      cis_lock_accounts_without_shell:
+        description: Lock accounts that have no login shell (5.4.2.8).
+        type: bool
+      cis_shell_timeout:
+        description: Log out idle shells (5.4.3.2).
+        type: bool
+      cis_shell_tmout:
+        description: Idle seconds before a shell is logged out.
+        type: int
+      cis_default_umask:
+        description: Set the default user umask (5.4.3.3).
+        type: bool
+      cis_umask_value:
+        description: Default user umask, quoted.
+        type: str
+      cis_remove_nologin_from_shells:
+        description: Remove nologin from /etc/shells (5.4.3.1).
+        type: bool
+      cis_aide:
+        description: Install AIDE and check file integrity daily (6.1.x). The first run builds a database and is
+          slow.
+        type: bool
+      cis_aide_check_oncalendar:
+        description: When the daily check runs, as a systemd OnCalendar value.
+        type: str
+      cis_aide_init_timeout:
+        description: Seconds allowed to build the AIDE database.
+        type: int
+      cis_logging:
+        description: Configure system logging (6.2.x).
+        type: bool
+      cis_logging_system:
+        description: Logging system to use.
+        type: str
+        choices:
+          - rsyslog
+          - journald
+      cis_journald_storage:
+        description: journald Storage value.
+        type: str
+      cis_rsyslog_file_create_mode:
+        description: Mode of log files created by rsyslog.
+        type: str
+      cis_rsyslog_remote_target:
+        description: Remote log server as host:port, over TCP. Empty disables forwarding.
+        type: str
+      cis_logfile_permissions:
+        description: Restrict permissions on files in /var/log (6.2.4.1).
+        type: bool
+      cis_auditd:
+        description: Configure auditd (6.3.x).
+        type: bool
+      cis_audit_backlog_limit:
+        description: Value of the audit_backlog_limit kernel argument.
+        type: int
+      cis_auditd_max_log_file:
+        description: Size of an audit log file in MB before it is rotated.
+        type: int
+      cis_auditd_max_log_file_action:
+        description: What auditd does when a log file is full. keep_logs never deletes logs.
+        type: str
+      cis_auditd_space_left_action:
+        description: What auditd does when disk space starts to run low.
+        type: str
+      cis_auditd_action_mail_acct:
+        description: Account that receives auditd mail.
+        type: str
+      cis_auditd_admin_space_left_action:
+        description: What auditd does when disk space is nearly gone. single drops the host to single-user mode.
+        type: str
+      cis_auditd_disk_full_action:
+        description: What auditd does when the disk is full. single drops the host to single-user mode.
+        type: str
+      cis_auditd_disk_error_action:
+        description: What auditd does on a disk error.
+        type: str
+      cis_auditd_rules:
+        description: Install the CIS audit rules (6.3.3.x).
+        type: bool
+      cis_auditd_immutable:
+        description: Lock the audit rules until the next reboot (6.3.3.20).
+        type: bool
+      cis_auditd_priv_fs_types:
+        description: Filesystem types searched for setuid and setgid programs.
+        type: list
+        elements: str
+      cis_system_file_permissions:
+        description: Fix permissions on passwd, shadow, group and similar files (7.1.x).
+        type: bool
+      cis_shadowed_passwords:
+        description: Move passwords from /etc/passwd to /etc/shadow (7.2.1).
+        type: bool
+      cis_lock_empty_password_accounts:
+        description: Lock accounts with an empty password (7.2.2).
+        type: bool
+      cis_home_directories:
+        description: Fix owner and permissions of home directories (7.2.8).
+        type: bool
+      cis_dot_files:
+        description: Restrict dot files in home directories (7.2.9).
+        type: bool
+      cis_report_checks:
+        description: Run the checks that only report, such as world-writable files and duplicate IDs.
+        type: bool
+      cis_report_max_items:
+        description: Most items listed per file check.
+        type: int
+      cis_goss_version:
+        description: goss release to download.
+        type: str
+      cis_goss_path:
+        description: Where goss is installed on the host.
+        type: str
+      cis_goss_install:
+        description: Download goss if it is missing.
+        type: bool
+      cis_goss_local_binary:
+        description: Path on the controller of a goss binary to copy instead of downloading.
+        type: str
+      cis_goss_arch_map:
+        description: Maps the host architecture to the goss build name.
+        type: dict
+      cis_goss_url:
+        description: Download URL of goss.
+        type: str
+      cis_goss_checksum:
+        description: Checksum of the goss download.
+        type: str
+      cis_goss_workdir:
+        description: Directory on the host for the generated gossfile.
+        type: str
+      cis_audit_report_dir:
+        description: Directory on the controller for the audit reports.
+        type: str
+      cis_audit_fail_on_findings:
+        description: Fail the play when an audit check fails.
+        type: bool
+      cis_audit_fallback_check_mode:
+        description: Without goss, run the remediation tasks in check mode to show what differs.
+        type: bool

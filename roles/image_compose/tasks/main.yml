@@ -1,0 +1,89 @@
+---
+# image_compose - push the blueprint, run the compose, download the qcow2.
+# Result: fact image_base_image = path of the base qcow2 on the build host.
+
+- name: Check the build host and the target profile
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == 'RedHat'
+      - (ansible_facts.distribution_major_version | int) >= 8
+      - image_target in image_target_profiles
+    fail_msg: >-
+      The build host must be RHEL/EL 8 or newer, and image_target
+      ('{{ image_target }}') must be one of: {{ image_target_profiles.keys() | list | join(', ') }}.
+    quiet: true
+
+- name: Select the target profile
+  ansible.builtin.set_fact:
+    _image_profile: "{{ image_target_profiles[image_target] }}"
+    _image_build_id: "{{ image_build_id }}"
+
+- name: Look for installed image builder commands
+  ansible.builtin.shell: |
+    set -o pipefail
+    command -v composer-cli >/dev/null 2>&1 && echo composer-cli || true
+    command -v image-builder >/dev/null 2>&1 && echo image-builder || true
+  args:
+    executable: /bin/bash
+  register: _image_cmds
+  changed_when: false
+  check_mode: false
+
+- name: Choose the image builder backend
+  ansible.builtin.set_fact:
+    _image_backend: >-
+      {{ image_builder_backend if image_builder_backend != 'auto'
+         else ('composer-cli' if 'composer-cli' in _image_cmds.stdout_lines
+         else ('image-builder' if (ansible_facts.distribution_major_version | int) >= 10
+         else 'composer-cli')) }}
+
+- name: Install the image builder backend
+  ansible.builtin.dnf:
+    name: "{{ (['osbuild-composer', 'composer-cli'] if _image_backend == 'composer-cli' else ['image-builder']) + ['qemu-img'] }}"
+    state: present
+  when: image_builder_install | bool
+
+- name: Start osbuild-composer
+  ansible.builtin.systemd_service:
+    name: osbuild-composer.socket
+    enabled: true
+    state: started
+  when: _image_backend == 'composer-cli'
+
+- name: Create the build directory
+  ansible.builtin.file:
+    path: "{{ image_work_dir }}/{{ _image_build_id }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Render the blueprint
+  ansible.builtin.template:
+    src: blueprint.toml.j2
+    dest: "{{ image_work_dir }}/{{ _image_build_id }}/blueprint.toml"
+    owner: root
+    group: root
+    mode: "0640"
+
+- name: Compose with composer-cli
+  ansible.builtin.include_tasks: compose_composer_cli.yml
+  when: _image_backend == 'composer-cli'
+
+- name: Compose with image-builder
+  ansible.builtin.include_tasks: compose_image_builder.yml
+  when: _image_backend == 'image-builder'
+
+- name: Read the base image details
+  ansible.builtin.command: qemu-img info --output json {{ image_base_image | quote }}
+  register: _image_base_info
+  changed_when: false
+
+- name: Base image ready
+  ansible.builtin.debug:
+    msg:
+      - "Build id   : {{ _image_build_id }}"
+      - "Target     : {{ image_target }} ({{ _image_profile.description }})"
+      - "Backend    : {{ _image_backend }}"
+      - "Base image : {{ image_base_image }}"
+      - "Disk size  : {{ ((_image_base_info.stdout | from_json)['virtual-size'] / 1073741824) | round(1) }} GiB virtual"

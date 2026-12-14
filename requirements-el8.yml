@@ -1,0 +1,12 @@
+---
+# Collections for a control node running ansible-core 2.16, which is required
+# to manage EL8 hosts (system Python 3.6). These versions still support 2.16.
+# Install into the 2.16 virtualenv:
+#   ansible-galaxy collection install -r requirements-el8.yml
+collections:
+  - name: ansible.posix
+    version: ">=1.5.0,<2.0.0"
+  - name: community.general
+    version: ">=8.0.0,<11.0.0"
+  - name: ovirt.ovirt
+    version: ">=3.0.0"

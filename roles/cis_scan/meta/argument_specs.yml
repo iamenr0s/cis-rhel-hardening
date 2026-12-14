@@ -1,0 +1,65 @@
+---
+argument_specs:
+  main:
+    short_description: Score a host against the CIS benchmark with OpenSCAP
+    description:
+      - Every option has a default, explained in defaults/main.yml.
+    options:
+      cis_scan_level:
+        description: CIS level to score against.
+        type: int
+        choices:
+          - 1
+          - 2
+      cis_scan_profile_type:
+        description: CIS profile to score against.
+        type: str
+        choices:
+          - server
+          - workstation
+      cis_scan_profile_map:
+        description: Maps profile type and level to the SCAP profile id.
+        type: dict
+      cis_scan_profile:
+        description: SCAP profile id to use instead of the one from cis_scan_profile_map.
+        type: str
+      cis_scan_datastream:
+        description: Path of the SCAP data stream on the host. Empty finds the one for this OS.
+        type: str
+      cis_scan_content_dir:
+        description: Directory searched for SCAP data streams.
+        type: str
+      cis_scan_tailoring_file:
+        description: Path on the host of a tailoring file, for example to switch off accepted rules.
+        type: str
+      cis_scan_install:
+        description: Install the packages in cis_scan_packages.
+        type: bool
+      cis_scan_packages:
+        description: Packages that provide the scanner and its content.
+        type: list
+        elements: str
+      cis_scan_workdir:
+        description: Directory on the host for the scan results.
+        type: str
+      cis_scan_timeout:
+        description: Seconds allowed for the scan.
+        type: int
+      cis_scan_min_score:
+        description: Lowest score that passes, from 0 to 100.
+        type: float
+      cis_scan_fail_below:
+        description: Fail the play when the score is below cis_scan_min_score.
+        type: bool
+      cis_scan_report_dir:
+        description: Directory on the controller for the reports, one subdirectory per host.
+        type: str
+      cis_scan_fetch_html:
+        description: Copy the HTML report to the controller.
+        type: bool
+      cis_scan_fetch_arf:
+        description: Copy the full ARF results to the controller. Can be tens of MB.
+        type: bool
+      cis_scan_show_failed:
+        description: Most failed rules shown in the output and the report.
+        type: int

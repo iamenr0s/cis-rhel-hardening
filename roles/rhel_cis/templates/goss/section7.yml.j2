@@ -1,0 +1,28 @@
+{# Section 7 - System maintenance #}
+file:
+{% for file in cis_system_files if cis_system_file_permissions | bool and file.path in _cis_audit_exists %}
+  {{ file.path }}:
+    title: 'CIS 7.1.x - {{ file.path }} {{ file.mode }} {{ file.owner }}:{{ file.group }}'
+    exists: true
+    mode: '{{ file.mode }}'
+    owner: {{ file.owner }}
+    group: {{ file.group }}
+{% endfor %}
+
+command:
+{% if cis_shadowed_passwords | bool %}
+  shadowed-passwords:
+    title: 'CIS 7.2.1 - accounts use shadowed passwords'
+    exec: >-
+      awk -F: '($2 != "x") {print $1}' /etc/passwd
+    exit-status: 0
+    stdout: ['!/./']
+{% endif %}
+{% if cis_lock_empty_password_accounts | bool %}
+  no-empty-passwords:
+    title: 'CIS 7.2.2 - no empty password fields'
+    exec: >-
+      awk -F: '($2 == "") {print $1}' /etc/shadow
+    exit-status: 0
+    stdout: ['!/./']
+{% endif %}

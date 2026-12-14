@@ -1,0 +1,116 @@
+---
+# =============================================================================
+#  image_build.yml - build a CIS-hardened image and report its CIS score
+#
+#   1. image_compose  (build host) blueprint with CIS partitions -> qcow2
+#   2. image_test_vm  (build host) boot it as a temporary VM
+#   3. rhel_cis       (test VM)    harden it with the same role used on servers
+#   4. cis_scan       (test VM)    OpenSCAP CIS score; stop below image_min_score
+#   5. image_finalize (test VM)    generalise and power off
+#   6. image_publish  (build host) convert, checksum, upload to oVirt (optional)
+#   7. image_report   (controller) reports/<build id>/build-report.md + .json
+#
+#  Run against ONE build host:
+#    ansible-playbook image_build.yml --limit builder01.example.com
+#  Settings: group_vars/image_builder.yml
+# =============================================================================
+
+- name: Compose the base image and boot a test VM
+  hosts: image_builder
+  become: true
+  gather_facts: true
+  pre_tasks:
+    - name: One build host per run
+      ansible.builtin.assert:
+        that: ansible_play_hosts | length == 1
+        fail_msg: "Run image_build.yml against a single build host (use --limit)."
+        quiet: true
+  roles:
+    - role: image_compose
+    - role: image_test_vm
+
+- name: Harden, score and seal the image inside the test VM
+  hosts: cis_image_vm
+  become: true
+  gather_facts: false
+  vars:
+    _bh: "{{ hostvars[image_build_host] }}"
+    # Safe to accept: this is a throwaway VM that becomes the image.
+    cis_accept_risk: true
+    cis_allow_reboot: true
+    cis_scan_min_score: "{{ _bh.image_min_score | default(80) }}"
+    cis_scan_fail_below: true
+    cis_scan_report_dir: "{{ playbook_dir }}/reports/{{ image_build_id }}"
+  tasks:
+    - name: Wait until the VM accepts the build account
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+
+    - name: Wait for cloud-init to finish
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+
+    - name: Gather facts
+      ansible.builtin.setup:
+
+    - name: Apply the image's hardening settings (image_cis_vars)
+      ansible.builtin.set_fact:
+        "{{ item.key }}": "{{ item.value }}"
+      loop: "{{ _bh.image_cis_vars | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Harden the image
+      ansible.builtin.include_role:
+        name: rhel_cis
+        public: true   # cis_os is used below
+
+    - name: Harden again to settle changes that needed a reboot
+      ansible.builtin.include_role:
+        name: rhel_cis
+      when: (_bh.image_harden_passes | default(2) | int) >= 2
+
+    - name: Score the image with OpenSCAP
+      ansible.builtin.include_role:
+        name: cis_scan
+
+    - name: Seal and power off
+      ansible.builtin.include_role:
+        name: image_finalize
+      vars:
+        image_finalize_benchmark: "{{ cis_os.benchmark }}"
+
+- name: Collect the image, publish it and report
+  hosts: image_builder
+  become: true
+  gather_facts: false
+  vars:
+    _vm: "{{ hostvars[image_test_vm_name] | default({}) }}"
+  tasks:
+    - name: Read the test VM results
+      ansible.builtin.set_fact:
+        _vm_finalized: "{{ _vm.image_finalized | default(false) }}"
+        _image_scan: "{{ _vm.cis_scan_result | default({}) }}"
+        _image_score: "{{ _vm.cis_scan_result.score | default('n/a') }}"
+        _image_passed: "{{ _vm.cis_scan_passed | default(false) }}"
+        _image_os: "{{ (_vm.ansible_facts | default({})).distribution | default('') }} {{ (_vm.ansible_facts | default({})).distribution_version | default('') }}"
+        _image_os_major: "{{ (_vm.ansible_facts | default({})).distribution_major_version | default('') }}"
+
+    - name: Decide whether the image passed
+      ansible.builtin.set_fact:
+        _image_ok: "{{ (_vm_finalized | bool) and (_image_passed | bool) }}"
+
+    - name: Stop the test VM and keep its disk
+      ansible.builtin.include_role:
+        name: image_test_vm
+        tasks_from: stop
+
+    - name: Convert and publish the image
+      ansible.builtin.include_role:
+        name: image_publish
+      when: _image_ok | bool
+
+    - name: Report the result
+      ansible.builtin.include_role:
+        name: image_report

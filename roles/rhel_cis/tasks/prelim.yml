@@ -1,0 +1,179 @@
+---
+- name: prelim | Initialise run state
+  ansible.builtin.set_fact:
+    _cis_findings: []
+    _cis_reboot_reasons: []
+
+- name: prelim | Check the target is a supported RHEL 8/9/10 family system
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == 'RedHat'
+      - ansible_facts.distribution in cis_supported_distributions
+      - (ansible_facts.distribution_major_version | string) in cis_supported_versions
+      - (ansible_facts.distribution_major_version | string) in cis_os_matrix
+    fail_msg: >-
+      Unsupported system {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}. This role targets RHEL 8, 9 and 10
+      and their rebuilds (AlmaLinux, Rocky, CentOS Stream) only.
+    quiet: true
+
+- name: prelim | Check the ansible-core version can manage this OS version
+  ansible.builtin.assert:
+    that:
+      - >-
+        (cis_os.max_ansible_core | default('')) == ''
+        or (ansible_version.major ~ '.' ~ ansible_version.minor) is version(cis_os.max_ansible_core, '<=')
+    fail_msg: >-
+      {{ inventory_hostname }} is EL{{ ansible_facts.distribution_major_version }}, whose system
+      Python is 3.6. ansible-core {{ ansible_version.full }} cannot run the dnf module
+      there. Run EL8 hosts with ansible-core {{ cis_os.max_ansible_core }}
+      (see README, "Mixed fleets").
+    quiet: true
+
+- name: prelim | Check the password hashing algorithm is supported on this OS version
+  ansible.builtin.assert:
+    that:
+      - (cis_password_hash | upper) == 'SHA512' or (cis_os.yescrypt | bool)
+    fail_msg: >-
+      cis_password_hash={{ cis_password_hash }} is not supported on
+      EL{{ ansible_facts.distribution_major_version }}. Use SHA512.
+    quiet: true
+
+- name: prelim | Check the profile selection
+  ansible.builtin.assert:
+    that:
+      - (cis_level | int) in [1, 2]
+      - cis_profile in ['server', 'workstation']
+      - cis_logging_system in ['rsyslog', 'journald']
+      - cis_unneeded_service_action in ['mask', 'remove']
+    fail_msg: "cis_level must be 1 or 2, cis_profile server|workstation, cis_logging_system rsyslog|journald, cis_unneeded_service_action mask|remove."
+    quiet: true
+
+- name: prelim | Safety gate - remediation must be explicitly accepted
+  ansible.builtin.assert:
+    that:
+      - (cis_accept_risk | bool) or ansible_check_mode or not (cis_remediate | bool)
+    fail_msg: |
+      ============================================================
+       This role CHANGES security settings on {{ inventory_hostname }}.
+       It can lock users out, stop services, block network traffic
+       and require reboots.
+
+       Test it on non-production systems first, review
+       roles/rhel_cis/defaults/main.yml, then re-run with
+         -e cis_accept_risk=true
+       (or set it in group_vars). Use --check --diff for a dry run.
+      ============================================================
+    quiet: true
+
+- name: prelim | Show the selected profile
+  ansible.builtin.debug:
+    msg: >-
+      {{ cis_os.benchmark }} - Level {{ cis_level }} {{ cis_profile | capitalize }}
+      | {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}
+      | remediate={{ cis_remediate }} audit={{ cis_run_audit }}
+      | check_mode={{ ansible_check_mode }}
+
+- name: prelim | Gather package facts
+  ansible.builtin.package_facts:
+    manager: rpm
+
+- name: prelim | List installed systemd unit files
+  ansible.builtin.command: systemctl list-unit-files --no-legend --no-pager --plain  # noqa command-instead-of-module - read-only listing
+  register: _cis_unit_files_raw
+  changed_when: false
+  check_mode: false
+
+- name: prelim | Build the unit file list
+  ansible.builtin.set_fact:
+    _cis_unit_files: "{{ _cis_unit_files_raw.stdout_lines | map('split') | map('first') | list }}"
+
+- name: prelim | Read kernel arguments
+  ansible.builtin.command: grubby --info=ALL
+  register: _cis_grubby_info
+  changed_when: false
+  check_mode: false
+  when: (cis_selinux | bool) or (cis_disable_ipv6 | bool) or (cis_auditd | bool)
+
+- name: prelim | Read UID_MIN from /etc/login.defs
+  ansible.builtin.command: awk '/^\s*UID_MIN/{print $2}' /etc/login.defs
+  register: _cis_uid_min_raw
+  changed_when: false
+  check_mode: false
+
+- name: prelim | Probe optional host capabilities (read-only)
+  ansible.builtin.shell: |
+    set -o pipefail
+    # 1. crypto-policies understands etm@SSH (needed for NO-SSHETM)
+    if grep -rqsw 'etm' /usr/share/crypto-policies/python/; then echo "etm=yes"; else echo "etm=no"; fi
+    # 2. pam_pwhistory reads /etc/security/pwhistory.conf
+    if grep -qs 'pwhistory.conf' /usr/lib64/security/pam_pwhistory.so; then echo "pwhistory_conf=yes"; else echo "pwhistory_conf=no"; fi
+    # 3. kernel runs 32-bit syscalls (decides whether arch=b32 audit rules are valid)
+    f="/boot/config-$(uname -r)"
+    if [ "$(uname -m)" != "x86_64" ]; then echo "ia32=no"
+    elif [ -r "$f" ]; then grep -q '^CONFIG_IA32_EMULATION=y' "$f" && echo "ia32=yes" || echo "ia32=no"
+    else echo "ia32=yes"; fi
+  args:
+    executable: /bin/bash
+  register: _cis_probe
+  changed_when: false
+  check_mode: false
+
+- name: prelim | Record host capabilities
+  ansible.builtin.set_fact:
+    _cis_cap: "{{ dict(_cis_probe.stdout_lines | map('split', '=') | list) }}"
+
+- name: prelim | Work out the crypto sub-policies this host supports
+  ansible.builtin.set_fact:
+    _cis_crypto_subpolicies: >-
+      {{ cis_crypto_subpolicies | reject('equalto', 'NO-SSHETM') | list
+         if _cis_cap.etm != 'yes' else cis_crypto_subpolicies }}
+    _cis_findings: >-
+      {{ _cis_findings + (['1.6.6 crypto-policies on this host does not support etm@SSH; NO-SSHETM skipped (update crypto-policies)']
+                          if (_cis_cap.etm != 'yes' and 'NO-SSHETM' in cis_crypto_subpolicies) else []) }}
+
+- name: prelim | Set UID_MIN and the connecting user
+  ansible.builtin.set_fact:
+    _cis_uid_min: "{{ (_cis_uid_min_raw.stdout | trim) | default('1000', true) | int }}"
+    _cis_connect_user: "{{ ansible_facts.env.SUDO_USER | default(ansible_facts.user_id) }}"
+
+- name: prelim | Lockout protection
+  when:
+    - cis_lockout_protection | bool
+    - cis_remediate | bool
+    - cis_ssh | bool
+    - cis_section5_access | bool
+  block:
+    - name: prelim | Refuse to disable root SSH login while Ansible connects as root
+      ansible.builtin.assert:
+        that:
+          - not (_cis_connect_user == 'root' and cis_ssh_permit_root_login == 'no')
+        fail_msg: >-
+          Ansible is connecting as root, and cis_ssh_permit_root_login is 'no'.
+          The next run would be locked out. Connect as a sudo-capable user, or
+          set cis_ssh_permit_root_login, or disable cis_lockout_protection.
+        quiet: true
+
+    - name: prelim | Look up the connecting user's groups
+      ansible.builtin.command: id -nG {{ _cis_connect_user | quote }}
+      register: _cis_connect_groups
+      changed_when: false
+      check_mode: false
+      when: cis_ssh_allow_groups | length > 0 or cis_ssh_deny_groups | length > 0
+
+    - name: prelim | Refuse SSH Allow/Deny settings that exclude the connecting user
+      ansible.builtin.assert:
+        that:
+          # sshd requires a user to match BOTH AllowUsers and AllowGroups when both are set
+          - cis_ssh_allow_users | length == 0 or _cis_connect_user in cis_ssh_allow_users
+          - >-
+            cis_ssh_allow_groups | length == 0
+            or (_cis_connect_groups.stdout.split() | intersect(cis_ssh_allow_groups) | length > 0)
+          - _cis_connect_user not in cis_ssh_deny_users
+          - >-
+            cis_ssh_deny_groups | length == 0
+            or (_cis_connect_groups.stdout.split() | intersect(cis_ssh_deny_groups) | length == 0)
+        fail_msg: >-
+          The SSH AllowUsers/AllowGroups/DenyUsers/DenyGroups settings would lock
+          out the connecting user '{{ _cis_connect_user }}'. Fix the lists first.
+        quiet: true

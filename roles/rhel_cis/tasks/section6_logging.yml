@@ -1,0 +1,327 @@
+---
+# =============================================================================
+# SECTION 6 - Logging and auditing
+# =============================================================================
+
+# --- 6.1.x AIDE --------------------------------------------------------------
+- name: 6.1.x | AIDE file integrity checking
+  when: cis_aide | bool
+  block:
+    - name: 6.1.1 | Ensure AIDE is installed
+      ansible.builtin.dnf:
+        name: aide
+        state: present
+
+    - name: 6.1.3 | Check for the AIDE configuration (missing in a dry run before AIDE is installed)
+      ansible.builtin.stat:
+        path: /etc/aide.conf
+      register: _cis_aide_conf
+
+    - name: 6.1.3 | Ensure cryptographic mechanisms protect audit tools
+      ansible.builtin.blockinfile:
+        path: /etc/aide.conf
+        marker: "# {mark} CIS 6.1.3 audit tools (Ansible rhel_cis)"
+        block: |
+          /sbin/auditctl p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/auditd p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/ausearch p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/aureport p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/autrace p+i+n+u+g+s+b+acl+xattrs+sha512
+          /sbin/augenrules p+i+n+u+g+s+b+acl+xattrs+sha512
+      when: _cis_aide_conf.stat.exists
+
+    - name: 6.1.1 | Check for an AIDE database
+      ansible.builtin.stat:
+        path: /var/lib/aide/aide.db.gz
+      register: _cis_aide_db
+
+    - name: 6.1.1 | Initialise the AIDE database (can take many minutes)
+      ansible.builtin.command: aide --init
+      async: "{{ cis_aide_init_timeout }}"
+      poll: 15
+      when: not _cis_aide_db.stat.exists
+      changed_when: true
+      register: _cis_aide_init
+
+    - name: 6.1.1 | Activate the new AIDE database  # noqa no-handler
+      ansible.builtin.command: mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz
+      args:
+        creates: /var/lib/aide/aide.db.gz
+      when: _cis_aide_init is changed
+
+    - name: 6.1.2 | Install the AIDE check service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: aidecheck.service
+          content: |
+            # Managed by Ansible (rhel_cis) - CIS 6.1.2
+            [Unit]
+            Description=Aide Check
+
+            [Service]
+            Type=simple
+            ExecStart=/usr/sbin/aide --check
+
+            [Install]
+            WantedBy=multi-user.target
+        - name: aidecheck.timer
+          content: |
+            # Managed by Ansible (rhel_cis) - CIS 6.1.2
+            [Unit]
+            Description=Aide check every day
+
+            [Timer]
+            OnCalendar={{ cis_aide_check_oncalendar }}
+            Unit=aidecheck.service
+
+            [Install]
+            WantedBy=multi-user.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: _cis_aide_units
+
+    - name: 6.1.2 | Ensure the AIDE timer is enabled
+      ansible.builtin.systemd_service:
+        name: aidecheck.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ _cis_aide_units is changed }}"
+
+# --- 6.2.x System logging ----------------------------------------------------
+- name: 6.2.x | System logging
+  when: cis_logging | bool
+  block:
+    - name: 6.2.1.x | Ensure the journald drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/journald.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: 6.2.1.x | Configure journald
+      ansible.builtin.copy:
+        dest: /etc/systemd/journald.conf.d/60-cis.conf
+        content: |
+          # Managed by Ansible (rhel_cis) - CIS 6.2.1.x
+          [Journal]
+          Storage={{ cis_journald_storage }}
+          Compress=yes
+          ForwardToSyslog={{ 'yes' if cis_logging_system == 'rsyslog' else 'no' }}
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart journald
+
+    - name: 6.2.1.1 | Ensure journald is enabled and active
+      ansible.builtin.systemd_service:
+        name: systemd-journald
+        state: started
+
+    - name: 6.2.2.x | Ensure journald does not accept remote logs
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+        masked: true
+      loop: [systemd-journal-remote.socket, systemd-journal-remote.service]
+      when: item in _cis_unit_files
+
+    - name: 6.2.3.x | rsyslog
+      when: cis_logging_system == 'rsyslog'
+      block:
+        - name: 6.2.3.1 | Ensure rsyslog is installed
+          ansible.builtin.dnf:
+            name: rsyslog
+            state: present
+
+        - name: 6.2.3.2 | Ensure rsyslog is enabled and active
+          ansible.builtin.systemd_service:
+            name: rsyslog
+            enabled: true
+            state: started
+
+        - name: 6.2.3.4 | Ensure rsyslog log file creation mode
+          ansible.builtin.copy:
+            dest: /etc/rsyslog.d/00-cis-filecreatemode.conf
+            content: |
+              # Managed by Ansible (rhel_cis) - CIS 6.2.3.4
+              $FileCreateMode {{ cis_rsyslog_file_create_mode }}
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Restart rsyslog
+
+        - name: 6.2.3.6 | Configure remote log forwarding
+          ansible.builtin.copy:
+            dest: /etc/rsyslog.d/90-cis-remote.conf
+            content: |
+              # Managed by Ansible (rhel_cis) - CIS 6.2.3.6
+              *.* action(type="omfwd" target="{{ cis_rsyslog_remote_target.split(':')[0] }}"
+                         port="{{ cis_rsyslog_remote_target.split(':')[1] | default('514') }}" protocol="tcp"
+                         action.resumeRetryCount="100"
+                         queue.type="LinkedList" queue.size="1000")
+            owner: root
+            group: root
+            mode: "0644"
+          when: cis_rsyslog_remote_target | length > 0
+          notify: Restart rsyslog
+
+        - name: 6.2.3.6 | Report missing remote logging
+          ansible.builtin.set_fact:
+            _cis_findings: "{{ _cis_findings + ['6.2.3.6 rsyslog is not sending logs to a remote host (cis_rsyslog_remote_target)'] }}"
+          when: cis_rsyslog_remote_target | length == 0
+
+        - name: 6.2.3.7 | Look for rsyslog configured to receive remote logs
+          ansible.builtin.shell: >-
+            set -o pipefail;
+            grep -Ehs '^\s*(module\(load="?im(tcp|udp)"?|\$ModLoad\s+im(tcp|udp)|input\(type="?im(tcp|udp))'
+            /etc/rsyslog.conf /etc/rsyslog.d/*.conf || true
+          args:
+            executable: /bin/bash
+          register: _cis_rsyslog_listen
+          changed_when: false
+          check_mode: false
+
+        - name: 6.2.3.7 | Report rsyslog accepting remote logs (not changed - may be a log server)
+          ansible.builtin.set_fact:
+            _cis_findings: "{{ _cis_findings + ['6.2.3.7 rsyslog accepts remote logs: ' ~ item] }}"
+          loop: "{{ _cis_rsyslog_listen.stdout_lines }}"
+
+    - name: 6.2.4.1 | Ensure access to log files is restricted
+      ansible.builtin.shell: |
+        set -o pipefail
+        find /var/log -type f \
+          ! -name 'wtmp*' ! -name 'btmp*' ! -name 'lastlog*' ! -name '*.journal' ! -name '*.journal~' \
+          \( -perm /0137 \) -print -exec chmod u-x,g-wx,o-rwx {} + | wc -l
+      args:
+        executable: /bin/bash
+      register: _cis_logperms
+      changed_when: (_cis_logperms.stdout | trim | int) > 0
+      when: cis_logfile_permissions | bool
+
+# --- 6.3.x auditd (Level 2) --------------------------------------------------
+- name: 6.3.x | auditd
+  when: cis_auditd | bool
+  block:
+    - name: 6.3.1.1 | Ensure auditd packages are installed
+      ansible.builtin.dnf:
+        name: [audit, audit-libs]
+        state: present
+
+    - name: 6.3.1.2/6.3.1.3 | Enable auditing for processes that start before auditd
+      ansible.builtin.command: >-
+        grubby --update-kernel ALL --args "audit=1 audit_backlog_limit={{ cis_audit_backlog_limit }}"
+      when: >-
+        (_cis_grubby_info.stdout_lines | select('match', '^args=') | reject('search', 'audit=1') | list | length > 0)
+        or (_cis_grubby_info.stdout_lines | select('match', '^args=')
+            | reject('search', 'audit_backlog_limit=' ~ cis_audit_backlog_limit) | list | length > 0)
+      changed_when: true
+      notify: Flag reboot for kernel arguments
+
+    - name: 6.3.1.4 | Ensure auditd is enabled and running
+      ansible.builtin.systemd_service:
+        name: auditd
+        enabled: true
+        state: started
+
+    - name: 6.3.2.x | Configure auditd data retention
+      ansible.builtin.lineinfile:
+        path: /etc/audit/auditd.conf
+        regexp: '^\s*{{ item.key }}\s*='
+        line: "{{ item.key }} = {{ item.value }}"
+      loop:
+        - { key: max_log_file, value: "{{ cis_auditd_max_log_file }}" }
+        - { key: max_log_file_action, value: "{{ cis_auditd_max_log_file_action }}" }
+        - { key: space_left_action, value: "{{ cis_auditd_space_left_action }}" }
+        - { key: action_mail_acct, value: "{{ cis_auditd_action_mail_acct }}" }
+        - { key: admin_space_left_action, value: "{{ cis_auditd_admin_space_left_action }}" }
+        - { key: disk_full_action, value: "{{ cis_auditd_disk_full_action }}" }
+        - { key: disk_error_action, value: "{{ cis_auditd_disk_error_action }}" }
+      loop_control:
+        label: "{{ item.key }}"
+      notify: Restart auditd
+
+    - name: 6.3.3.x | Audit rules
+      when: cis_auditd_rules | bool
+      block:
+        - name: 6.3.3.6 | Find privileged (setuid/setgid) programs
+          ansible.builtin.shell: |
+            set -o pipefail
+            findmnt -n -l -k -o TARGET,OPTIONS -t {{ cis_auditd_priv_fs_types | join(',') }} \
+              | grep -Ev 'noexec|nosuid' | awk '{print $1}' \
+              | while read -r m; do find "$m" -xdev -type f -perm /6000 2>/dev/null; done | sort -u
+          args:
+            executable: /bin/bash
+          register: _cis_priv_cmds
+          changed_when: false
+          check_mode: false
+
+        - name: 6.3.3.1-6.3.3.19 | Deploy CIS audit rules
+          ansible.builtin.template:
+            src: audit-cis.rules.j2
+            dest: /etc/audit/rules.d/50-cis.rules
+            owner: root
+            group: root
+            mode: "0640"
+            backup: true
+          notify: Load audit rules
+
+        - name: 6.3.3.20 | Ensure the audit configuration is immutable
+          ansible.builtin.copy:
+            dest: /etc/audit/rules.d/99-finalize.rules
+            content: |
+              # Managed by Ansible (rhel_cis) - CIS 6.3.3.20
+              -e 2
+            owner: root
+            group: root
+            mode: "0640"
+          when: cis_auditd_immutable | bool
+          notify: Load audit rules
+
+    - name: 6.3.4.x | Ensure audit log directory permissions
+      ansible.builtin.file:
+        path: /var/log/audit
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: 6.3.4.x | Ensure audit log file permissions
+      ansible.builtin.shell: |
+        set -o pipefail
+        find /var/log/audit -maxdepth 1 -type f \( -perm /0137 -o ! -user root \) -print \
+          -exec chmod u-x,g-wx,o-rwx {} + -exec chown root {} + | wc -l
+      args:
+        executable: /bin/bash
+      register: _cis_auditlog_perms
+      changed_when: (_cis_auditlog_perms.stdout | trim | int) > 0
+
+    - name: 6.3.4.5-6.3.4.7 | Ensure audit configuration file permissions
+      ansible.builtin.shell: |
+        set -o pipefail
+        find /etc/audit -type f \( -name '*.conf' -o -name '*.rules' \) \( -perm /0137 -o ! -user root -o ! -group root \) -print \
+          -exec chmod u-x,g-wx,o-rwx {} + -exec chown root:root {} + | wc -l
+      args:
+        executable: /bin/bash
+      register: _cis_auditconf_perms
+      changed_when: (_cis_auditconf_perms.stdout | trim | int) > 0
+
+    - name: 6.3.4.8-6.3.4.10 | Ensure audit tools permissions
+      ansible.builtin.file:
+        path: "{{ item }}"
+        owner: root
+        group: root
+        mode: "go-w"
+      loop:
+        - /sbin/auditctl
+        - /sbin/aureport
+        - /sbin/ausearch
+        - /sbin/autrace
+        - /sbin/auditd
+        - /sbin/augenrules

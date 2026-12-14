@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: rhel_cis
+  author: iamenr0s
+  description: >-
+    Remediation role for the CIS Red Hat Enterprise Linux 8 (v4.0.0), 9 (v2.0.0)
+    and 10 (v1.0.1) Benchmarks, for RHEL and its rebuilds, with optional goss audit.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: EL
+      versions: ["8", "9", "10"]
+  galaxy_tags: [cis, hardening, security, compliance, rhel8, rhel9, rhel10, almalinux, rocky]
+dependencies: []

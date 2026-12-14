@@ -1,0 +1,21 @@
+{{ ansible_managed | comment }}
+# CIS 1.8.4 - 1.8.9
+{% if cis_gdm_screen_lock | bool %}
+[org/gnome/desktop/session]
+idle-delay=uint32 {{ cis_gdm_idle_delay }}
+
+[org/gnome/desktop/screensaver]
+lock-enabled=true
+lock-delay=uint32 {{ cis_gdm_lock_delay }}
+
+{% endif %}
+{% if (cis_gdm_disable_automount | bool) or (cis_gdm_autorun_never | bool) %}
+[org/gnome/desktop/media-handling]
+{% if cis_gdm_disable_automount | bool %}
+automount=false
+automount-open=false
+{% endif %}
+{% if cis_gdm_autorun_never | bool %}
+autorun-never=true
+{% endif %}
+{% endif %}

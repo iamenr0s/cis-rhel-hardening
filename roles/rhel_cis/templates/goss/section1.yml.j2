@@ -1,0 +1,118 @@
+{# Section 1 - Initial setup #}
+{% set crypto_policy = ([cis_crypto_policy_base] + _cis_crypto_subpolicies) | join(':') %}
+kernel-param:
+{% if cis_aslr | bool %}
+  kernel.randomize_va_space: {value: '2'}
+{% endif %}
+{% if cis_ptrace_scope | bool %}
+  kernel.yama.ptrace_scope: {value: '1'}
+{% endif %}
+{% if cis_core_dumps_restricted | bool %}
+  fs.suid_dumpable: {value: '0'}
+{% endif %}
+
+package:
+{% if cis_selinux | bool and cis_remove_mcstrans | bool %}
+  mcstrans: {installed: false, title: 'CIS 1.3.1.7 - mcstrans not installed'}
+{% endif %}
+{% if cis_selinux | bool and cis_remove_setroubleshoot | bool %}
+  setroubleshoot: {installed: false, title: 'CIS 1.3.1.8 - setroubleshoot not installed'}
+{% endif %}
+{% if cis_remove_prelink | bool %}
+  prelink: {installed: false, title: 'CIS 1.5.5 - prelink not installed'}
+{% endif %}
+
+file:
+{% if cis_dnf_gpgcheck | bool %}
+  /etc/dnf/dnf.conf:
+    title: 'CIS 1.2.1.2 - gpgcheck is globally activated'
+    exists: true
+    contents: ['/^gpgcheck=(1|true|yes)[[:space:]]*$/']
+{% endif %}
+{% for path in ['/boot/grub2/grub.cfg', '/boot/grub2/grubenv'] if cis_grub_config_permissions | bool and path in _cis_audit_exists %}
+  {{ path }}:
+    title: 'CIS 1.4.2 - {{ path }} is 0600 root:root'
+    exists: true
+    mode: '0600'
+    owner: root
+    group: root
+{% endfor %}
+{% set user_cfg_perms = cis_grub_config_permissions | bool and '/boot/grub2/user.cfg' in _cis_audit_exists %}
+{% if user_cfg_perms or cis_grub_password_hash | length > 0 %}
+  /boot/grub2/user.cfg:
+    exists: true
+{%   if user_cfg_perms %}
+    title: 'CIS 1.4.2 - /boot/grub2/user.cfg is 0600 root:root'
+    mode: '0600'
+    owner: root
+    group: root
+{%   else %}
+    title: 'CIS 1.4.1 - bootloader password is set'
+{%   endif %}
+{%   if cis_grub_password_hash | length > 0 %}
+    contents: ['/^GRUB2_PASSWORD=grub[.]pbkdf2/']
+{%   endif %}
+{% endif %}
+{% if cis_core_dumps_restricted | bool %}
+  /etc/systemd/coredump.conf.d/60-cis.conf:
+    title: 'CIS 1.5.3/1.5.4 - core dump storage and backtraces disabled'
+    exists: true
+    contents: ['/^Storage=none$/', '/^ProcessSizeMax=0$/']
+{% endif %}
+{% if cis_banners | bool %}
+{%   for path in ['/etc/issue', '/etc/issue.net'] + (['/etc/motd'] if cis_manage_motd | bool else []) %}
+  {{ path }}:
+    title: 'CIS 1.7.x - {{ path }} banner without OS details, 0644 root:root'
+    exists: true
+    mode: '0644'
+    owner: root
+    group: root
+    contents: ['!/[\\][mrsv]/']
+{%   endfor %}
+{% endif %}
+
+command:
+{% for module in cis_fs_modules_disabled %}
+  kmod-{{ module }}:
+    title: 'CIS 1.1.1.x - {{ module }} kernel module is disabled and not loaded'
+    exec: >-
+      ! grep -q '^{{ module | replace('-', '_') }} ' /proc/modules && modprobe -n -v {{ module }}
+    exit-status: 0
+    stdout: ['/install /bin/false/']
+    timeout: 10000
+{% endfor %}
+{% for partition in cis_partitions if cis_partition_mount_options | bool and partition.path in _cis_audit_mounts %}
+  mountopts-{{ partition.path }}:
+    title: 'CIS 1.1.2.x - {{ partition.path }} mounted with {{ partition.opts | join(',') }}'
+    exec: findmnt -n -o OPTIONS {{ partition.path }}
+    exit-status: 0
+    stdout:
+{%   for option in partition.opts %}
+      - '/(^|,){{ option }}(,|$)/'
+{%   endfor %}
+{% endfor %}
+{% if cis_selinux | bool %}
+  selinux-mode:
+    title: 'CIS 1.3.1.4/1.3.1.5 - SELinux mode is {{ cis_selinux_state }}'
+    exec: getenforce
+    exit-status: 0
+    stdout: ['/^{{ cis_selinux_state | capitalize }}$/']
+  selinux-policy:
+    title: 'CIS 1.3.1.3 - SELinux policy is {{ cis_selinux_policy }}'
+    exec: sestatus
+    exit-status: 0
+    stdout: ['/Loaded policy name:[[:space:]]+{{ cis_selinux_policy }}/']
+  selinux-bootloader:
+    title: 'CIS 1.3.1.2 - SELinux not disabled in bootloader'
+    exec: >-
+      grubby --info=ALL | grep '^args=' | grep -cE '(selinux|enforcing)=0'
+    exit-status: 1
+    stdout: ['/^0$/']
+{% endif %}
+{% if cis_crypto_policy | bool %}
+  crypto-policy:
+    title: 'CIS 1.6.x - crypto policy is {{ crypto_policy }}'
+    exec: update-crypto-policies --show
+    exit-status: 0
+    stdout: ['/^{{ crypto_policy }}$/']
+{% endif %}

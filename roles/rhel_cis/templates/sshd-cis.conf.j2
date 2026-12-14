@@ -1,0 +1,46 @@
+{{ ansible_managed | comment }}
+# {{ cis_os.benchmark }} - section 5.1 SSH server hardening.
+# This file sorts before 50-redhat.conf. sshd uses the FIRST value it reads
+# for most keywords, so these settings take precedence. Do not add Match
+# blocks here.
+{% if cis_ssh_allow_users | length > 0 %}
+AllowUsers {{ cis_ssh_allow_users | join(' ') }}
+{% endif %}
+{% if cis_ssh_allow_groups | length > 0 %}
+AllowGroups {{ cis_ssh_allow_groups | join(' ') }}
+{% endif %}
+{% if cis_ssh_deny_users | length > 0 %}
+DenyUsers {{ cis_ssh_deny_users | join(' ') }}
+{% endif %}
+{% if cis_ssh_deny_groups | length > 0 %}
+DenyGroups {{ cis_ssh_deny_groups | join(' ') }}
+{% endif %}
+Banner {{ cis_ssh_banner }}
+ClientAliveInterval {{ cis_ssh_client_alive_interval }}
+ClientAliveCountMax {{ cis_ssh_client_alive_count_max }}
+{% if cis_ssh_disable_forwarding | bool %}
+DisableForwarding yes
+{% endif %}
+{% if cis_ssh_disable_gssapi | bool %}
+GSSAPIAuthentication no
+{% endif %}
+HostbasedAuthentication no
+IgnoreRhosts yes
+LoginGraceTime {{ cis_ssh_login_grace_time }}
+LogLevel {{ cis_ssh_log_level }}
+MaxAuthTries {{ cis_ssh_max_auth_tries }}
+MaxStartups {{ cis_ssh_max_startups }}
+MaxSessions {{ cis_ssh_max_sessions }}
+PermitEmptyPasswords no
+PermitRootLogin {{ cis_ssh_permit_root_login }}
+PermitUserEnvironment no
+UsePAM yes
+{% if cis_ssh_ciphers | length > 0 %}
+Ciphers {{ cis_ssh_ciphers | join(',') }}
+{% endif %}
+{% if cis_ssh_macs | length > 0 %}
+MACs {{ cis_ssh_macs | join(',') }}
+{% endif %}
+{% if cis_ssh_kex | length > 0 %}
+KexAlgorithms {{ cis_ssh_kex | join(',') }}
+{% endif %}

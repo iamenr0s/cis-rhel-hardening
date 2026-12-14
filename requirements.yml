@@ -1,0 +1,11 @@
+---
+# Collections for a control node running ansible-core 2.17 or newer
+# (manages EL9 and EL10). For EL8 hosts use requirements-el8.yml.
+collections:
+  - name: ansible.posix
+    version: ">=1.5.0"
+  - name: community.general
+    version: ">=8.0.0"
+  # Only needed to publish images to oVirt/RHV/OLVM (image_build.yml)
+  - name: ovirt.ovirt
+    version: ">=3.0.0"

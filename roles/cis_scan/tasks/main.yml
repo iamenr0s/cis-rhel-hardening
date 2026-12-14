@@ -1,0 +1,161 @@
+---
+# Result: fact cis_scan_result (dict) and cis_scan_passed (bool) on the host.
+
+- name: Install OpenSCAP and the SCAP Security Guide content
+  ansible.builtin.dnf:
+    name: "{{ cis_scan_packages }}"
+    state: present
+  when: cis_scan_install | bool
+
+- name: Find SCAP data streams for this OS
+  ansible.builtin.find:
+    paths: "{{ cis_scan_content_dir }}"
+    patterns: "ssg-*{{ ansible_facts.distribution_major_version }}-ds.xml"
+  register: _scan_ds_found
+  when: cis_scan_datastream | length == 0
+
+- name: Choose the data stream
+  ansible.builtin.set_fact:
+    _scan_ds: >-
+      {{ cis_scan_datastream if cis_scan_datastream | length > 0
+         else (_scan_ds_preferred | first | default(_scan_ds_all | first | default(''))) }}
+  vars:
+    _scan_major: "{{ ansible_facts.distribution_major_version }}"
+    _scan_ds_all: "{{ _scan_ds_found.files | default([]) | map(attribute='path') | sort | list }}"
+    _scan_ds_names: >-
+      {{ {'AlmaLinux': ['almalinux'], 'Rocky': ['rl', 'rocky'], 'CentOS': ['cs', 'centos'], 'RedHat': ['rhel']}
+         [ansible_facts.distribution] | default([]) + ['rhel'] }}
+    _scan_ds_preferred: >-
+      {{ _scan_ds_names | map('regex_replace', '^(.*)$', cis_scan_content_dir ~ '/ssg-\\1' ~ _scan_major ~ '-ds.xml')
+         | select('in', _scan_ds_all) | list }}
+
+- name: Check a data stream was found
+  ansible.builtin.assert:
+    that: _scan_ds | length > 0
+    fail_msg: >-
+      No SCAP data stream for {{ ansible_facts.distribution }} {{ ansible_facts.distribution_major_version }}
+      in {{ cis_scan_content_dir }}. Install scap-security-guide or set cis_scan_datastream.
+    quiet: true
+
+- name: Work out the profile id
+  ansible.builtin.set_fact:
+    _scan_profile: >-
+      {{ 'xccdf_org.ssgproject.content_profile_'
+         ~ ((cis_scan_profile if cis_scan_profile | length > 0
+             else cis_scan_profile_map[cis_scan_profile_type][cis_scan_level | string])
+            | regex_replace('^xccdf_org\\.ssgproject\\.content_profile_', '')) }}
+
+- name: List the profiles in the data stream
+  ansible.builtin.command: oscap info --profiles {{ _scan_ds | quote }}
+  register: _scan_profiles
+  changed_when: false
+  check_mode: false
+
+- name: Check the profile exists in this data stream
+  ansible.builtin.assert:
+    that: _scan_profiles.stdout is search(_scan_profile ~ ':')
+    fail_msg: >-
+      Profile {{ _scan_profile }} is not in {{ _scan_ds }}. Available CIS profiles:
+      {{ _scan_profiles.stdout_lines | select('search', 'cis') | list }}
+    quiet: true
+
+- name: Create the scan directory
+  ansible.builtin.file:
+    path: "{{ cis_scan_workdir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Run the OpenSCAP CIS evaluation (takes a few minutes)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['oscap', 'xccdf', 'eval',
+          '--profile', _scan_profile,
+          '--results', cis_scan_workdir ~ '/results.xml',
+          '--results-arf', cis_scan_workdir ~ '/arf.xml',
+          '--report', cis_scan_workdir ~ '/report.html']
+         + (['--tailoring-file', cis_scan_tailoring_file] if cis_scan_tailoring_file | length > 0 else [])
+         + [_scan_ds] }}
+  register: _scan_run
+  async: "{{ cis_scan_timeout }}"
+  poll: 15
+  changed_when: false
+  # oscap: 0 = all passed, 2 = some rules failed, 1 = error
+  failed_when: _scan_run.rc not in [0, 2]
+  check_mode: false
+
+- name: Summarise the results
+  ansible.builtin.script:
+    cmd: "oscap_summary.py {{ cis_scan_workdir }}/results.xml {{ cis_scan_show_failed }}"
+    executable: "{{ ansible_facts.python.executable }}"
+  register: _scan_summary
+  changed_when: false
+  check_mode: false
+
+- name: Record the scan result
+  ansible.builtin.set_fact:
+    cis_scan_result: >-
+      {{ _scan_summary.stdout | from_json | combine({
+           'host': inventory_hostname,
+           'os': ansible_facts.distribution ~ ' ' ~ ansible_facts.distribution_version,
+           'profile': _scan_profile,
+           'datastream': _scan_ds,
+           'scanned_at': ansible_facts.date_time.iso8601,
+           'min_score': cis_scan_min_score | float }) }}
+
+- name: Record whether the gate passed
+  ansible.builtin.set_fact:
+    cis_scan_passed: "{{ (cis_scan_result.score | float) >= (cis_scan_min_score | float) }}"
+
+- name: Save the reports on the controller
+  block:
+    - name: Create the report directory
+      ansible.builtin.file:
+        path: "{{ cis_scan_report_dir }}/{{ inventory_hostname }}"
+        state: directory
+        mode: "0750"
+      delegate_to: localhost
+      become: false
+
+    - name: Save the summary as JSON
+      ansible.builtin.copy:
+        content: "{{ cis_scan_result | to_nice_json }}"
+        dest: "{{ cis_scan_report_dir }}/{{ inventory_hostname }}/cis-scan-summary.json"
+        mode: "0640"
+      delegate_to: localhost
+      become: false
+
+    - name: Fetch the HTML / ARF reports
+      ansible.builtin.fetch:
+        src: "{{ cis_scan_workdir }}/{{ item }}"
+        dest: "{{ cis_scan_report_dir }}/{{ inventory_hostname }}/cis-scan-{{ item }}"
+        flat: true
+      loop: >-
+        {{ (['report.html'] if (cis_scan_fetch_html | bool) else [])
+           + (['arf.xml'] if (cis_scan_fetch_arf | bool) else []) }}
+
+- name: CIS score
+  ansible.builtin.debug:
+    msg:
+      - "Host       : {{ inventory_hostname }} ({{ cis_scan_result.os }})"
+      - "Profile    : {{ _scan_profile }}"
+      - "SCORE      : {{ cis_scan_result.score }} / {{ cis_scan_result.score_max | int }}   (pass rate {{ cis_scan_result.pass_rate }}%)"
+      - "Rules      : {{ cis_scan_result.counts.get('pass', 0) }} pass, {{ cis_scan_result.counts.get('fail', 0) }} fail,
+         {{ cis_scan_result.counts.get('notapplicable', 0) }} n/a, {{ cis_scan_result.counts.get('notchecked', 0) }} not checked,
+         {{ cis_scan_result.counts.get('error', 0) }} error"
+      - "Failed by severity: {{ cis_scan_result.failed_by_severity }}"
+      - "Gate       : {{ 'PASS' if (cis_scan_passed | bool) else 'FAIL' }} (minimum {{ cis_scan_min_score }})"
+      - "Report     : {{ cis_scan_report_dir }}/{{ inventory_hostname }}/"
+
+- name: Failed rules (highest severity first)
+  ansible.builtin.debug:
+    msg: "{{ cis_scan_result.failed_rules | map(attribute='severity') | zip(cis_scan_result.failed_rules | map(attribute='title')) | map('join', ' | ') | list }}"
+  when: cis_scan_result.failed_total > 0
+
+- name: Stop when the score is below the minimum
+  ansible.builtin.fail:
+    msg: "CIS score {{ cis_scan_result.score }} is below the minimum {{ cis_scan_min_score }} on {{ inventory_hostname }}."
+  when:
+    - cis_scan_fail_below | bool
+    - not (cis_scan_passed | bool)

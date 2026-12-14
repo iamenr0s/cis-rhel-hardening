@@ -1,0 +1,199 @@
+---
+# =============================================================================
+# SECTION 7 - System maintenance
+# =============================================================================
+
+# --- 7.1.x System file permissions -------------------------------------------
+- name: 7.1.1-7.1.10 | Check sensitive system files
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+  loop: "{{ cis_system_files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: _cis_sysfiles
+  when: cis_system_file_permissions | bool
+
+- name: 7.1.1-7.1.10 | Ensure permissions on sensitive system files
+  ansible.builtin.file:
+    path: "{{ item.item.path }}"
+    owner: "{{ item.item.owner }}"
+    group: "{{ item.item.group }}"
+    mode: "{{ item.item.mode }}"
+  loop: "{{ _cis_sysfiles.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when:
+    - cis_system_file_permissions | bool
+    - item.stat.exists | default(false)
+
+# --- 7.2.x Local users and groups --------------------------------------------
+- name: 7.2.1 | Find accounts without shadowed passwords
+  ansible.builtin.command: >-
+    awk -F: '($2 != "x") {print $1}' /etc/passwd
+  register: _cis_unshadowed
+  changed_when: false
+  check_mode: false
+  when: cis_shadowed_passwords | bool
+
+- name: 7.2.1 | Ensure accounts use shadowed passwords
+  ansible.builtin.command: pwconv
+  when:
+    - cis_shadowed_passwords | bool
+    - _cis_unshadowed.stdout_lines | length > 0
+  changed_when: true
+
+- name: 7.2.2 | Find accounts with empty passwords
+  ansible.builtin.command: >-
+    awk -F: '($2 == "") {print $1}' /etc/shadow
+  register: _cis_empty_pw
+  changed_when: false
+  check_mode: false
+  when: cis_lock_empty_password_accounts | bool
+
+- name: 7.2.2 | Lock accounts with empty passwords
+  ansible.builtin.command: passwd -l {{ item | quote }}
+  loop: "{{ _cis_empty_pw.stdout_lines | default([]) }}"
+  when: cis_lock_empty_password_accounts | bool
+  changed_when: true
+
+- name: 7.2.8/7.2.9 | Interactive users' home directories and dot files
+  when: (cis_home_directories | bool) or (cis_dot_files | bool)
+  block:
+    - name: 7.2.8 | Read passwd entries
+      ansible.builtin.getent:
+        database: passwd
+
+    - name: 7.2.8 | Select interactive users
+      ansible.builtin.set_fact:
+        _cis_interactive_users: >-
+          {{ ansible_facts.getent_passwd | dict2items
+             | selectattr('value.5', 'search', 'sh$')
+             | rejectattr('value.5', 'search', 'nologin$')
+             | rejectattr('key', 'in', ['halt', 'sync', 'shutdown', 'nfsnobody'])
+             | list }}
+
+    - name: 7.2.8 | Check home directories
+      ansible.builtin.stat:
+        path: "{{ item.value[4] }}"
+      loop: "{{ _cis_interactive_users }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: _cis_homes
+
+    - name: 7.2.8 | Report missing home directories
+      ansible.builtin.set_fact:
+        _cis_findings: "{{ _cis_findings + ['7.2.8 Home directory missing for ' ~ item.item.key ~ ': ' ~ item.item.value[4]] }}"
+      loop: "{{ _cis_homes.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when: not item.stat.exists
+
+    - name: 7.2.8 | Ensure home directories are owned by the user and mode 0750 or stricter
+      ansible.builtin.file:
+        path: "{{ item.item.value[4] }}"
+        owner: "{{ item.item.key }}"
+        mode: "g-w,o-rwx"
+        state: directory
+      loop: "{{ _cis_homes.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when:
+        - cis_home_directories | bool
+        - item.stat.exists
+        - item.stat.isdir
+        - item.item.value[4] != '/'
+
+    - name: 7.2.9 | Restrict dot files in home directories
+      ansible.builtin.shell: |
+        set -o pipefail
+        home={{ item.item.value[4] | quote }}
+        find "$home" -maxdepth 1 -type f -name '.*' \( -perm /0022 -o \( -name '.netrc' -perm /0177 \) \) \
+          -print -exec chmod go-w {} + | wc -l
+        find "$home" -maxdepth 1 -type f -name '.netrc' -exec chmod 0600 {} +
+      args:
+        executable: /bin/bash
+      loop: "{{ _cis_homes.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      register: _cis_dotfiles
+      changed_when: (_cis_dotfiles.stdout_lines | first | default('0') | int) > 0
+      when:
+        - cis_dot_files | bool
+        - item.stat.exists
+        - item.item.value[4] != '/'
+
+    - name: 7.2.9 | Look for .forward and .rhosts files
+      ansible.builtin.shell: >-
+        find {{ _cis_interactive_users | map(attribute='value.4') | reject('equalto', '/') | map('quote') | join(' ') }}
+        -maxdepth 1 \( -name .forward -o -name .rhosts \) -type f 2>/dev/null || true
+      register: _cis_forward_rhosts
+      changed_when: false
+      check_mode: false
+      when:
+        - cis_dot_files | bool
+        - _cis_interactive_users | length > 0
+
+    - name: 7.2.9 | Report .forward and .rhosts files (not removed automatically)
+      ansible.builtin.set_fact:
+        _cis_findings: "{{ _cis_findings + ['7.2.9 Remove or review: ' ~ item] }}"
+      loop: "{{ _cis_forward_rhosts.stdout_lines | default([]) }}"
+
+# --- Report-only checks ------------------------------------------------------
+- name: 7.x | Report-only checks
+  when: cis_report_checks | bool
+  block:
+    - name: 7.x | Run report-only checks
+      ansible.builtin.shell: "{{ item.cmd }}"
+      args:
+        executable: /bin/bash
+      loop:
+        - ref: "7.1.11 World-writable file"
+          cmd: >-
+            findmnt -n -l -k -o TARGET -t xfs,ext4,ext3,btrfs | while read -r m; do
+            find "$m" -xdev -type f -perm -0002 ! -path '/proc/*' 2>/dev/null; done | head -n {{ cis_report_max_items }}
+        - ref: "7.1.11 World-writable directory without sticky bit"
+          cmd: >-
+            findmnt -n -l -k -o TARGET -t xfs,ext4,ext3,btrfs | while read -r m; do
+            find "$m" -xdev -type d -perm -0002 ! -perm -1000 2>/dev/null; done | head -n {{ cis_report_max_items }}
+        - ref: "7.1.12 Unowned or ungrouped file"
+          cmd: >-
+            findmnt -n -l -k -o TARGET -t xfs,ext4,ext3,btrfs | while read -r m; do
+            find "$m" -xdev \( -nouser -o -nogroup \) 2>/dev/null; done | head -n {{ cis_report_max_items }}
+        - ref: "7.2.3 Group in /etc/passwd missing from /etc/group"
+          cmd: >-
+            for g in $(cut -d: -f4 /etc/passwd | sort -u); do grep -q -P "^.*?:[^:]*:$g:" /etc/group || echo "GID $g"; done
+        - ref: "7.2.4 Duplicate UID"
+          cmd: >-
+            cut -d: -f3 /etc/passwd | sort -n | uniq -d
+        - ref: "7.2.5 Duplicate GID"
+          cmd: >-
+            cut -d: -f3 /etc/group | sort -n | uniq -d
+        - ref: "7.2.6 Duplicate user name"
+          cmd: >-
+            cut -d: -f1 /etc/passwd | sort | uniq -d
+        - ref: "7.2.7 Duplicate group name"
+          cmd: >-
+            cut -d: -f1 /etc/group | sort | uniq -d
+        - ref: "5.4.2.2 Account with GID 0 other than root/sync/shutdown/halt/operator"
+          cmd: >-
+            awk -F: '($1 !~ /^(root|sync|shutdown|halt|operator)$/ && $4 == "0") {print $1}' /etc/passwd
+        - ref: "5.4.2.3 Group with GID 0 other than root"
+          cmd: >-
+            awk -F: '$3 == "0" && $1 != "root" {print $1}' /etc/group
+        - ref: "5.4.2.4 Root account has no password and is not locked"
+          cmd: passwd -S root | awk '$2 == "NP" {print "root"}'
+      loop_control:
+        label: "{{ item.ref }}"
+      register: _cis_report_checks
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: 7.x | Collect report-only findings
+      ansible.builtin.set_fact:
+        _cis_findings: >-
+          {{ _cis_findings + (item.stdout_lines | default([]) | map('regex_replace', '^', item.item.ref ~ ': ') | list) }}
+      loop: "{{ _cis_report_checks.results }}"
+      loop_control:
+        label: "{{ item.item.ref }}"
+      when: item.stdout_lines | default([]) | length > 0

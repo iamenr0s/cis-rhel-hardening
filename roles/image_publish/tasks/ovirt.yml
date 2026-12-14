@@ -1,0 +1,97 @@
+---
+# Upload the qcow2 as a disk, attach it to a temporary VM, make a template from
+# that VM, then delete the temporary VM.
+- name: ovirt | Check oVirt settings
+  ansible.builtin.assert:
+    that:
+      - image_ovirt_url | length > 0
+      - image_ovirt_password | length > 0
+      - "'qcow2' in _image_formats"
+    fail_msg: >-
+      Publishing to oVirt needs image_ovirt_url, image_ovirt_password (use Vault)
+      and qcow2 in the output formats.
+    quiet: true
+
+- name: ovirt | Read the image's virtual size
+  ansible.builtin.command: qemu-img info --output json {{ image_output_dir }}/{{ _image_build_id }}.qcow2
+  register: _ovirt_img_info
+  changed_when: false
+
+- name: ovirt | Publish to oVirt
+  block:
+    - name: ovirt | Log in to oVirt
+      ovirt.ovirt.ovirt_auth:
+        url: "{{ image_ovirt_url }}"
+        username: "{{ image_ovirt_username }}"
+        password: "{{ image_ovirt_password }}"
+        ca_file: "{{ image_ovirt_ca_file | default(omit, true) }}"
+        insecure: "{{ image_ovirt_insecure | bool }}"
+
+    - name: ovirt | Upload the disk
+      ovirt.ovirt.ovirt_disk:
+        auth: "{{ ovirt_auth }}"
+        name: "{{ _image_build_id }}-disk"
+        description: "{{ image_ovirt_template_description }}"
+        upload_image_path: "{{ image_output_dir }}/{{ _image_build_id }}.qcow2"
+        storage_domain: "{{ image_ovirt_storage_domain }}"
+        size: "{{ (((_ovirt_img_info.stdout | from_json)['virtual-size'] / 1073741824) | round(0, 'ceil') | int) }}GiB"
+        format: cow
+        sparse: true
+        bootable: true
+        content_type: data
+        wait: true
+        timeout: "{{ image_ovirt_timeout }}"
+      register: _ovirt_disk
+
+    - name: ovirt | Create a temporary VM with the disk
+      ovirt.ovirt.ovirt_vm:
+        auth: "{{ ovirt_auth }}"
+        name: "{{ _image_build_id }}-src"
+        cluster: "{{ image_ovirt_cluster }}"
+        memory: "{{ image_ovirt_memory }}"
+        cpu_cores: "{{ image_ovirt_cpu_cores }}"
+        operating_system: "{{ image_ovirt_os_type }}"
+        type: server
+        state: stopped
+        disks:
+          - id: "{{ _ovirt_disk.id }}"
+            bootable: true
+            interface: "{{ image_ovirt_disk_interface }}"
+            activate: true
+        wait: true
+        timeout: "{{ image_ovirt_timeout }}"
+
+    - name: ovirt | Create the template
+      ovirt.ovirt.ovirt_template:
+        auth: "{{ ovirt_auth }}"
+        name: "{{ image_ovirt_template_name }}"
+        description: "{{ image_ovirt_template_description }}"
+        vm: "{{ _image_build_id }}-src"
+        cluster: "{{ image_ovirt_cluster }}"
+        seal: "{{ image_ovirt_seal | bool }}"
+        state: present
+        wait: true
+        timeout: "{{ image_ovirt_timeout }}"
+      register: _ovirt_template
+
+    - name: ovirt | Record the template
+      ansible.builtin.set_fact:
+        image_ovirt_template: "{{ image_ovirt_template_name }}"
+        image_ovirt_template_id: "{{ _ovirt_template.id | default('') }}"
+
+  always:
+    - name: ovirt | Remove the temporary VM
+      ovirt.ovirt.ovirt_vm:
+        auth: "{{ ovirt_auth }}"
+        name: "{{ _image_build_id }}-src"
+        state: absent
+        wait: true
+      when: ovirt_auth is defined
+      failed_when: false
+
+    - name: ovirt | Log out of oVirt
+      ovirt.ovirt.ovirt_auth:
+        state: absent
+        ovirt_auth: "{{ ovirt_auth }}"
+      when: ovirt_auth is defined
+      failed_when: false

@@ -1,0 +1,128 @@
+---
+- name: Record build details in the image
+  ansible.builtin.copy:
+    dest: "{{ image_finalize_release_file }}"
+    content: |
+      # Built by Ansible (cis-rhel-hardening image pipeline)
+      BUILD_ID={{ image_build_id | default('unknown') }}
+      TARGET={{ image_target | default('unknown') }}
+      OS={{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}
+      BENCHMARK={{ image_finalize_benchmark }}
+      PROFILE=Level {{ cis_level | default(1) }} {{ cis_profile | default('server') }}
+      SCAN_PROFILE={{ cis_scan_result.profile | default('') }}
+      SCAN_SCORE={{ cis_scan_result.score | default('') }}
+      BUILD_DATE={{ ansible_facts.date_time.iso8601 }}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove the scan tools
+  ansible.builtin.dnf:
+    name: [openscap-scanner, scap-security-guide]
+    state: absent
+  when: image_finalize_remove_scan_tools | bool
+
+- name: Remove the scan work directory
+  ansible.builtin.file:
+    path: "{{ cis_scan_workdir | default('/var/tmp/cis-scan') }}"
+    state: absent
+
+# --- AIDE: rebuild on first boot ------------------------------------------------
+- name: AIDE first-boot initialisation
+  when: image_finalize_aide_firstboot | bool
+  block:
+    - name: Install a first-boot AIDE initialisation service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/aide-firstboot-init.service
+        content: |
+          # Installed by the CIS image pipeline: build this VM's own AIDE database.
+          [Unit]
+          Description=Initialise the AIDE database on first boot
+          ConditionPathExists=!/var/lib/aide/aide.db.gz
+          After=local-fs.target
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/sbin/aide --init
+          ExecStart=/bin/mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz
+          Nice=19
+          IOSchedulingClass=idle
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Enable the first-boot AIDE service
+      ansible.builtin.systemd_service:
+        name: aide-firstboot-init.service
+        enabled: true
+        daemon_reload: true
+
+    - name: Remove the build VM's AIDE database
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/var/lib/aide/aide.db.gz, /var/lib/aide/aide.db.new.gz]
+
+# --- generalise -----------------------------------------------------------------
+- name: Clean the package cache
+  ansible.builtin.command: dnf clean all
+  changed_when: true
+
+- name: Remove SSH host keys (regenerated on first boot)
+  ansible.builtin.shell: rm -f /etc/ssh/ssh_host_*
+  changed_when: true
+
+- name: Empty the machine id (regenerated on first boot)
+  ansible.builtin.copy:
+    dest: /etc/machine-id
+    content: ""
+    owner: root
+    group: root
+    mode: "0444"
+
+- name: Remove network connections tied to the build VM's MAC address
+  ansible.builtin.shell: |
+    rm -f /etc/NetworkManager/system-connections/cloud-init-*.nmconnection
+    rm -f /etc/sysconfig/network-scripts/ifcfg-eth* 2>/dev/null || true
+    rm -f /var/lib/NetworkManager/*.lease /var/lib/dhclient/* 2>/dev/null || true
+  changed_when: true
+
+- name: Reset cloud-init so it runs again on each new VM
+  ansible.builtin.command: cloud-init clean --logs
+  changed_when: true
+  failed_when: false
+
+- name: Clear logs, history and temporary files
+  ansible.builtin.shell: |
+    journalctl --rotate >/dev/null 2>&1 || true
+    journalctl --vacuum-time=1s >/dev/null 2>&1 || true
+    find /var/log -type f \( -name '*.gz' -o -name '*-[0-9]*' -o -name '*.old' \) -delete
+    find /var/log -type f -exec truncate -s 0 {} +
+    rm -f /root/.bash_history /home/*/.bash_history
+    find /tmp /var/tmp -mindepth 1 -maxdepth 1 ! -name 'ansible*' ! -name 'systemd-private-*' -exec rm -rf {} + 2>/dev/null || true
+  changed_when: true
+
+- name: Trim unused blocks
+  ansible.builtin.command: fstrim -av
+  changed_when: true
+  failed_when: false
+  when: image_finalize_fstrim | bool
+
+# --- last step: remove the build account and power off -----------------------
+# Runs detached because it deletes the account Ansible is connected as.
+- name: Remove the build account and power off
+  ansible.builtin.shell: >-
+    nohup sh -c 'sleep 5;
+    userdel -r -f {{ image_finalize_build_user }};
+    rm -f /etc/sudoers.d/90-cloud-init-users;
+    sync; systemctl poweroff' >/dev/null 2>&1 &
+  async: 30
+  poll: 0
+  changed_when: true
+
+- name: Mark the image as finalised
+  ansible.builtin.set_fact:
+    image_finalized: true

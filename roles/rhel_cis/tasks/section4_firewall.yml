@@ -1,0 +1,120 @@
+---
+# =============================================================================
+# SECTION 4 - Host based firewall (firewalld)
+#
+# Order matters: ssh is allowed in the permanent config BEFORE firewalld is
+# started, so the Ansible connection survives the switch.
+# =============================================================================
+- name: 4.x | firewalld
+  when: cis_firewall | bool
+  block:
+    - name: 4.1.1 | Ensure firewalld is installed
+      ansible.builtin.dnf:
+        name: firewalld
+        state: present
+      register: _cis_firewalld_installed
+
+    - name: 4.1.2 | Ensure iptables-services are not enabled alongside firewalld
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+        masked: true
+      loop: [iptables.service, ip6tables.service]
+      when: item in _cis_unit_files
+
+    - name: 4.1.2 | Ensure nftables.service is not enabled alongside firewalld
+      ansible.builtin.systemd_service:
+        name: nftables.service
+        state: stopped
+        enabled: false
+      when: "'nftables.service' in _cis_unit_files"
+
+    - name: 4.2.x | Check whether firewalld is running
+      ansible.builtin.command: systemctl is-active firewalld  # noqa command-instead-of-module - read-only check
+      register: _cis_firewalld_active
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: 4.2.x | Pre-allow services offline before first start
+      ansible.builtin.command: >-
+        firewall-offline-cmd --zone={{ cis_firewall_default_zone }} --add-service={{ item }}
+      loop: "{{ (['ssh'] + cis_firewall_allowed_services) | unique }}"
+      register: _cis_fw_offline
+      changed_when: "'ALREADY_ENABLED' not in (_cis_fw_offline.stderr + _cis_fw_offline.stdout)"
+      failed_when: false
+      when: _cis_firewalld_active.stdout | trim != 'active'
+
+    - name: 4.2.x | Ensure firewalld is enabled and running
+      ansible.builtin.systemd_service:
+        name: firewalld
+        enabled: true
+        state: started
+
+    - name: 4.2.x | Configure firewalld (needs a running firewalld; skipped in a dry run before first start)
+      # ansible_check_mode is false in the audit drift run, so test cis_remediate too
+      when: (cis_remediate | bool and not ansible_check_mode) or (_cis_firewalld_active.stdout | trim == 'active')
+      block:
+        - name: 4.2.x | Ensure the default zone is set
+          ansible.builtin.command: firewall-cmd --get-default-zone
+          register: _cis_fw_default_zone
+          changed_when: false
+          check_mode: false
+
+        - name: 4.2.x | Set the default zone
+          ansible.builtin.command: firewall-cmd --set-default-zone={{ cis_firewall_default_zone }}
+          when: _cis_fw_default_zone.stdout | trim != cis_firewall_default_zone
+          changed_when: true
+
+        - name: 4.2.x | Ensure allowed services are open
+          ansible.posix.firewalld:
+            zone: "{{ cis_firewall_default_zone }}"
+            service: "{{ item }}"
+            permanent: true
+            immediate: true
+            state: enabled
+          loop: "{{ (['ssh'] + cis_firewall_allowed_services) | unique }}"
+
+        - name: 4.2.x | Ensure allowed ports are open
+          ansible.posix.firewalld:
+            zone: "{{ cis_firewall_default_zone }}"
+            port: "{{ item }}"
+            permanent: true
+            immediate: true
+            state: enabled
+          loop: "{{ cis_firewall_allowed_ports }}"
+
+        - name: 4.2.2 | Ensure loopback traffic is configured
+          when: cis_firewall_loopback_rules | bool
+          block:
+            - name: 4.2.2 | Trust the loopback interface
+              ansible.posix.firewalld:
+                zone: trusted
+                interface: lo
+                permanent: true
+                immediate: true
+                state: enabled
+
+            - name: 4.2.2 | Drop spoofed loopback traffic
+              ansible.posix.firewalld:
+                zone: trusted
+                rich_rule: "{{ item }}"
+                permanent: true
+                immediate: true
+                state: enabled
+              loop:
+                - 'rule family="ipv4" source address="127.0.0.1" destination not address="127.0.0.1" drop'
+                - 'rule family="ipv6" source address="::1" destination not address="::1" drop'
+
+        - name: 4.2.x | List open services and ports for review (manual control)
+          ansible.builtin.command: firewall-cmd --list-all --zone={{ cis_firewall_default_zone }}
+          register: _cis_fw_listing
+          changed_when: false
+          check_mode: false
+
+        - name: 4.2.x | Record open services for review
+          ansible.builtin.set_fact:
+            _cis_findings: >-
+              {{ _cis_findings + ['4.2.x Review open firewall rules in zone ' ~ cis_firewall_default_zone ~ ': '
+                 ~ (_cis_fw_listing.stdout_lines | select('search', '^\s*(services|ports):') | map('trim') | join(' | '))] }}

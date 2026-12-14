@@ -1,0 +1,13 @@
+{{ {
+  'build_id': _image_build_id,
+  'result': 'pass' if (_image_ok | bool) else 'fail',
+  'target': image_target,
+  'os': _image_os,
+  'build_host': inventory_hostname,
+  'backend': _image_backend,
+  'cis_vars': hostvars[inventory_hostname].image_cis_vars | default({}) | dict2items
+              | rejectattr('key', 'equalto', 'cis_grub_password_hash') | items2dict,
+  'scan': _image_scan,
+  'outputs': image_outputs | default([]) | map('first') | list,
+  'ovirt_template': image_ovirt_template | default(none)
+} | to_nice_json }}

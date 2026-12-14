@@ -1,0 +1,64 @@
+---
+# Expects: _image_build_id, _image_profile, image_work_dir (from image_compose)
+# and the sealed disk at {{ image_work_dir }}/{{ _image_build_id }}/hardened.qcow2
+
+- name: Choose the output formats
+  ansible.builtin.set_fact:
+    _image_formats: "{{ image_output_formats if image_output_formats | length > 0 else _image_profile.output_formats }}"
+    _image_hardened: "{{ image_work_dir }}/{{ _image_build_id }}/hardened.qcow2"
+
+- name: Check the output formats are known
+  ansible.builtin.assert:
+    that: _image_formats | difference(image_format_map.keys() | list) | length == 0
+    fail_msg: "Unknown output format in {{ _image_formats }}. Known: {{ image_format_map.keys() | list }}"
+    quiet: true
+
+- name: Create the output directory
+  ansible.builtin.file:
+    path: "{{ image_output_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Convert the image
+  ansible.builtin.command:
+    argv: >-
+      {{ ['qemu-img', 'convert', '-p', '-f', 'qcow2']
+         + image_format_map[item].args
+         + [_image_hardened, image_output_dir ~ '/' ~ _image_build_id ~ '.' ~ image_format_map[item].ext] }}
+  loop: "{{ _image_formats }}"
+  changed_when: true
+
+- name: Write checksums
+  ansible.builtin.shell: |
+    set -o pipefail
+    cd {{ image_output_dir | quote }}
+    sha256sum {{ _image_build_id }}.* | tee SHA256SUMS
+  args:
+    executable: /bin/bash
+  register: _image_sums
+  changed_when: true
+
+- name: List the outputs
+  ansible.builtin.find:
+    paths: "{{ image_output_dir }}"
+    patterns: "{{ _image_build_id }}.*"
+  register: _image_outputs
+
+- name: Record the outputs
+  ansible.builtin.set_fact:
+    image_outputs: >-
+      {{ _image_outputs.files | map(attribute='path') | zip(_image_outputs.files | map(attribute='size'))
+         | map('list') | list }}
+
+- name: Publish to oVirt
+  ansible.builtin.include_tasks: ovirt.yml
+  when: _image_profile.publish | default('none') == 'ovirt'
+
+- name: Remove intermediate images
+  ansible.builtin.file:
+    path: "{{ image_work_dir }}/{{ _image_build_id }}/{{ item }}"
+    state: absent
+  loop: [base.qcow2, hardened.qcow2]
+  when: not (image_keep_intermediate | bool)

@@ -1,0 +1,47 @@
+{{ ansible_managed | comment }}
+# Blueprint for {{ image_name }} {{ image_version }} - target: {{ image_target }}
+# ({{ _image_profile.description }})
+name = "{{ image_name }}"
+description = "CIS hardened base image for {{ image_target }} ({{ image_build_id }})"
+version = "{{ image_version }}"
+{% if image_distro | length > 0 %}
+distro = "{{ image_distro }}"
+{% endif %}
+modules = []
+groups = []
+
+{% for pkg in (image_packages + _image_profile.packages + image_packages_extra) | unique %}
+[[packages]]
+name = "{{ pkg }}"
+version = "*"
+
+{% endfor %}
+[customizations]
+
+[customizations.kernel]
+append = "{{ image_kernel_append }}"
+
+[customizations.timezone]
+timezone = "{{ image_timezone }}"
+{% if image_ntp_servers | length > 0 %}
+ntpservers = {{ image_ntp_servers | to_json }}
+{% endif %}
+
+[customizations.locale]
+languages = ["{{ image_locale }}"]
+keyboard = "{{ image_keyboard }}"
+
+[customizations.services]
+enabled = {{ (image_services_enabled + _image_profile.services) | unique | to_json }}
+disabled = {{ image_services_disabled | to_json }}
+
+{% for fs in image_filesystems %}
+[[customizations.filesystem]]
+mountpoint = "{{ fs.mountpoint }}"
+{{ image_filesystem_size_key }} = {{ fs.minsize | to_json if fs.minsize is string else fs.minsize }}
+
+{% endfor %}
+{% if image_openscap_remediation | bool %}
+[customizations.openscap]
+profile_id = "{{ image_openscap_profile }}"
+{% endif %}
