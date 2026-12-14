@@ -44,12 +44,18 @@ cis_os_matrix:
     yescrypt: false
     sha1_in_certs: false          # crypto-policies on EL8 has no sha1_in_certs key
     network_scripts: true
+    audit_watch_by_syscall: false # audit file watches as "-w", not "-a ... -F path="
+    audit_exec_arch: false        # audit rules for programs name the architecture
   "9":
     benchmark: CIS Red Hat Enterprise Linux 9 Benchmark v2.0.0
     max_ansible_core: ""
     yescrypt: false
     sha1_in_certs: true
     network_scripts: true
+    audit_watch_by_syscall: true
+    # The EL9 OpenSCAP content still wants "-w" for these
+    audit_watch_old_style: [/etc/issue, /etc/issue.net, /etc/hosts, /etc/sysconfig/network, /etc/selinux/]
+    audit_exec_arch: false
   "10":
     benchmark: CIS Red Hat Enterprise Linux 10 Benchmark v1.0.1
     max_ansible_core: ""
@@ -58,6 +64,9 @@ cis_os_matrix:
     network_scripts: false        # /etc/sysconfig/network-scripts is gone in EL10
     audit_rules_package: true     # auditctl, augenrules and rules.d moved to audit-rules
     autrace: false                # removed in audit 4
+    audit_watch_by_syscall: true
+    audit_exec_arch: true
+    fchmodat2: true               # system call added in kernel 6.6
 
 cis_os: "{{ cis_os_matrix[ansible_facts.distribution_major_version | string] | default({}) }}"
 
