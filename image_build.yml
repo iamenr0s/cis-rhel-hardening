@@ -42,44 +42,53 @@
     cis_scan_fail_below: true
     cis_scan_report_dir: "{{ playbook_dir }}/reports/{{ image_build_id }}"
   tasks:
-    - name: Wait until the VM accepts the build account
-      ansible.builtin.wait_for_connection:
-        timeout: 600
+    - name: Harden, score and seal the image
+      block:
+        - name: Wait until the VM accepts the build account
+          ansible.builtin.wait_for_connection:
+            timeout: 600
 
-    - name: Wait for cloud-init to finish
-      ansible.builtin.command: cloud-init status --wait
-      changed_when: false
-      failed_when: false
+        - name: Wait for cloud-init to finish
+          ansible.builtin.command: cloud-init status --wait
+          changed_when: false
+          failed_when: false
 
-    - name: Gather facts
-      ansible.builtin.setup:
+        - name: Gather facts
+          ansible.builtin.setup:
 
-    - name: Apply the image's hardening settings (image_cis_vars)
-      ansible.builtin.set_fact:
-        "{{ item.key }}": "{{ item.value }}"
-      loop: "{{ _bh.image_cis_vars | default({}) | dict2items }}"
-      loop_control:
-        label: "{{ item.key }}"
+        - name: Apply the image's hardening settings (image_cis_vars)
+          ansible.builtin.set_fact:
+            "{{ item.key }}": "{{ item.value }}"
+          loop: "{{ _bh.image_cis_vars | default({}) | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+          no_log: true   # may contain cis_grub_password_hash
 
-    - name: Harden the image
-      ansible.builtin.include_role:
-        name: rhel_cis
-        public: true   # cis_os is used below
+        - name: Harden the image
+          ansible.builtin.include_role:
+            name: rhel_cis
+            public: true   # cis_os is used below
 
-    - name: Harden again to settle changes that needed a reboot
-      ansible.builtin.include_role:
-        name: rhel_cis
-      when: (_bh.image_harden_passes | default(2) | int) >= 2
+        - name: Harden again to settle changes that needed a reboot
+          ansible.builtin.include_role:
+            name: rhel_cis
+          when: (_bh.image_harden_passes | default(2) | int) >= 2
 
-    - name: Score the image with OpenSCAP
-      ansible.builtin.include_role:
-        name: cis_scan
+        - name: Score the image with OpenSCAP
+          ansible.builtin.include_role:
+            name: cis_scan
 
-    - name: Seal and power off
-      ansible.builtin.include_role:
-        name: image_finalize
-      vars:
-        image_finalize_benchmark: "{{ cis_os.benchmark }}"
+        - name: Seal and power off
+          ansible.builtin.include_role:
+            name: image_finalize
+          vars:
+            image_finalize_benchmark: "{{ cis_os.benchmark }}"
+      rescue:
+        # Without this, a failure ends the run before the next play can stop
+        # the VM and write the report. That play still fails the run.
+        - name: Continue to the report
+          ansible.builtin.debug:
+            msg: "Failed at: {{ ansible_failed_task.name }}"
 
 - name: Collect the image, publish it and report
   hosts: image_builder

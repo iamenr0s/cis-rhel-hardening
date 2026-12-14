@@ -24,7 +24,7 @@ image_cis_vars:
 # here: role defaults are not visible to the other plays.
 image_work_dir: /var/lib/cis-image-build
 image_output_dir: "{{ image_work_dir }}/output/{{ _image_build_id }}"
-image_test_vm_name: "cisbuild-{{ _image_build_id | default('vm') }}"
+image_test_vm_name: "cisbuild-{{ _image_build_id }}"
 
 # The image is only published if the OpenSCAP CIS score reaches this value.
 image_min_score: 80
