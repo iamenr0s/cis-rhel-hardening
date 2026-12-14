@@ -9,11 +9,9 @@ name: Molecule
       - roles/rhel_cis/**
       - requirements*
       - .github/workflows/molecule.yml
+  # No path filter: main requires these checks, and a skipped workflow would
+  # leave a pull request waiting for them forever.
   pull_request:
-    paths:
-      - roles/rhel_cis/**
-      - requirements*
-      - .github/workflows/molecule.yml
   workflow_dispatch:
 
 permissions:
