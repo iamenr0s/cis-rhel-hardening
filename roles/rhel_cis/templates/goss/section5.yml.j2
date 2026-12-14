@@ -97,7 +97,9 @@ command:
 {% if check_ssh %}
   sshd-effective-config:
     title: 'CIS 5.1.4-5.1.22 - sshd effective configuration'
-    exec: /usr/sbin/sshd -T
+{#   EL8 passes the crypto policy on the sshd command line; later versions Include it #}
+    exec: >-
+      /usr/sbin/sshd -T $(sed -n "s/^CRYPTO_POLICY='\(.*\)'$/\1/p" /etc/crypto-policies/back-ends/opensshserver.config)
     exit-status: 0
     timeout: 10000
     stdout:
