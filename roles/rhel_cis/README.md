@@ -35,6 +35,20 @@ Tags: `rhel_cis_section1` to `rhel_cis_section7` select one benchmark section; `
 - **Atomic:** No.
 - **Rollback:** No automatic rollback. See "Rolling back" in the [project README](../../README.md#rolling-back).
 
+## Testing
+
+[Molecule](molecule/default) applies Level 2 in a rootless Podman container, runs
+it again to prove nothing changes, then requires every goss check to pass.
+
+```bash
+pip install -r ../../requirements-molecule.txt    # plus the role's collections
+MOLECULE_DISTRO=almalinux10 molecule test         # or almalinux9 (default), almalinux8
+```
+
+EL8 needs `ansible-core` 2.16. Controls that need their own kernel are switched off
+in [`group_vars/all.yml`](molecule/default/inventory/group_vars/all.yml) and are not
+tested: SELinux, auditd, kernel modules, kernel-wide sysctls and mount options.
+
 ## License
 
 MIT

@@ -1,0 +1,13 @@
+---
+- name: Verify with the role's own audit
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    cis_remediate: false
+    cis_run_audit: true
+    cis_audit_fail_on_findings: true
+    cis_audit_fallback_check_mode: false
+    cis_audit_report_dir: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
+  roles:
+    - role: rhel_cis

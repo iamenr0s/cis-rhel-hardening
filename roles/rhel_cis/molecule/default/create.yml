@@ -1,0 +1,15 @@
+---
+- name: Create
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Start a systemd container
+      containers.podman.podman_container:
+        name: rhel-cis-molecule
+        hostname: rhel-cis-molecule
+        image: "docker.io/iamenr0s/docker-{{ lookup('env', 'MOLECULE_DISTRO') | default('almalinux9', true) }}-ansible:latest"
+        command: /usr/sbin/init
+        systemd: always
+        privileged: true   # writable /proc/sys and nftables, in its own network namespace
+        state: started
