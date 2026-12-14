@@ -2,43 +2,64 @@
 ## {{ cis_os.benchmark }} - section 6.3.3 audit rules
 {% set archs = ['b64', 'b32'] if (_cis_cap.ia32 | default('no')) == 'yes' else ['b64'] %}
 {% set uidmin = _cis_uid_min %}
+{# Changes to a file or directory, in the form the host's benchmark uses. #}
+{% macro watch(path, key, dir=false) %}
+{%   if cis_os.audit_watch_by_syscall | bool and path not in cis_os.audit_watch_old_style | default([]) %}
+{%     for a in archs %}
+-a always,exit -F arch={{ a }} -F {{ 'dir' if dir else 'path' }}={{ path }} -F perm=wa -k {{ key }}
+{%     endfor %}
+{%   else %}
+-w {{ path }} -p wa -k {{ key }}
+{%   endif %}
+{% endmacro %}
+{# Use of a program by a logged-in user. #}
+{% macro run(path, key) %}
+{%   for a in (archs if cis_os.audit_exec_arch | bool else ['']) %}
+-a always,exit {{ '-F arch=' ~ a ~ ' ' if a else '' }}-F path={{ path }} -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k {{ key }}
+{%   endfor %}
+{% endmacro %}
+
+## Keep loading when one rule is rejected
+-c
 
 ## 6.3.3.1 Changes to system administration scope (sudoers)
--w /etc/sudoers -p wa -k scope
--w /etc/sudoers.d -p wa -k scope
+{{ watch('/etc/sudoers', 'scope') | trim }}
+{{ watch('/etc/sudoers.d/', 'scope', dir=true) | trim }}
 
 ## 6.3.3.2 Actions as another user
 {% for a in archs %}
--a always,exit -F arch={{ a }} -C euid!=uid -F auid!=unset -S execve -k user_emulation
+-a always,exit -F arch={{ a }} -S execve -C euid!=uid -F auid!=unset -k user_emulation
 {% endfor %}
 
 ## 6.3.3.3 Changes to the sudo log file
--w {{ cis_sudo_logfile }} -p wa -k sudo_log_file
+{{ watch(cis_sudo_logfile, 'sudo_log_file') | trim }}
 
 ## 6.3.3.4 Date and time changes
 {% for a in archs %}
 -a always,exit -F arch={{ a }} -S adjtimex,settimeofday -k time-change
 -a always,exit -F arch={{ a }} -S clock_settime -F a0=0x0 -k time-change
 {% endfor %}
--w /etc/localtime -p wa -k time-change
+{{ watch('/etc/localtime', 'time-change') | trim }}
 
 ## 6.3.3.5 Network environment
 {% for a in archs %}
 -a always,exit -F arch={{ a }} -S sethostname,setdomainname -k system-locale
 {% endfor %}
--w /etc/issue -p wa -k system-locale
--w /etc/issue.net -p wa -k system-locale
--w /etc/hosts -p wa -k system-locale
--w /etc/hostname -p wa -k system-locale
--w /etc/sysconfig/network -p wa -k system-locale
+{{ watch('/etc/issue', 'system-locale') | trim }}
+{{ watch('/etc/issue.net', 'system-locale') | trim }}
+{{ watch('/etc/hosts', 'system-locale') | trim }}
+{{ watch('/etc/hostname', 'system-locale') | trim }}
+{{ watch('/etc/sysconfig/network', 'system-locale') | trim }}
 {% if cis_os.network_scripts | bool %}
--w /etc/sysconfig/network-scripts/ -p wa -k system-locale
+{# path= would cover a folder but not the files in it, so folders whose
+   OpenSCAP check asks for path= keep the recursive -w watch. #}
+-w /etc/sysconfig/network-scripts -p wa -k system-locale
 {% endif %}
 -w /etc/NetworkManager -p wa -k system-locale
 
 ## 6.3.3.6 Use of privileged commands
 {% for cmd in _cis_priv_cmds.stdout_lines | default([]) %}
--a always,exit -F path={{ cmd }} -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k privileged
+{{ run(cmd, 'privileged') | trim }}
 {% endfor %}
 
 ## 6.3.3.7 Unsuccessful file access attempts
@@ -48,20 +69,21 @@
 {% endfor %}
 
 ## 6.3.3.8 User/group information changes
--w /etc/group -p wa -k identity
--w /etc/passwd -p wa -k identity
--w /etc/gshadow -p wa -k identity
--w /etc/shadow -p wa -k identity
--w /etc/security/opasswd -p wa -k identity
--w /etc/nsswitch.conf -p wa -k identity
--w /etc/pam.conf -p wa -k identity
--w /etc/pam.d -p wa -k identity
+{{ watch('/etc/group', 'identity') | trim }}
+{{ watch('/etc/passwd', 'identity') | trim }}
+{{ watch('/etc/gshadow', 'identity') | trim }}
+{{ watch('/etc/shadow', 'identity') | trim }}
+{{ watch('/etc/security/opasswd', 'identity') | trim }}
+{{ watch('/etc/nsswitch.conf', 'identity') | trim }}
+{{ watch('/etc/pam.conf', 'identity') | trim }}
+{{ watch('/etc/pam.d/', 'identity', dir=true) | trim }}
 
 ## 6.3.3.9 Discretionary access control permission changes
 {% for a in archs %}
--a always,exit -F arch={{ a }} -S chmod,fchmod,fchmodat -F auid>={{ uidmin }} -F auid!=unset -F key=perm_mod
+-a always,exit -F arch={{ a }} -S chmod,fchmod,fchmodat{{ ',fchmodat2' if cis_os.fchmodat2 | default(false) else '' }} -F auid>={{ uidmin }} -F auid!=unset -F key=perm_mod
 -a always,exit -F arch={{ a }} -S chown,fchown,lchown,fchownat -F auid>={{ uidmin }} -F auid!=unset -F key=perm_mod
 -a always,exit -F arch={{ a }} -S setxattr,lsetxattr,fsetxattr,removexattr,lremovexattr,fremovexattr -F auid>={{ uidmin }} -F auid!=unset -F key=perm_mod
+-a always,exit -F arch={{ a }} -S setxattr,lsetxattr,fsetxattr,removexattr,lremovexattr,fremovexattr -F auid=0 -F key=perm_mod
 {% endfor %}
 
 ## 6.3.3.10 Successful file system mounts
@@ -70,33 +92,35 @@
 {% endfor %}
 
 ## 6.3.3.11 Session initiation
--w /var/run/utmp -p wa -k session
--w /var/log/wtmp -p wa -k session
--w /var/log/btmp -p wa -k session
+{{ watch('/var/run/utmp', 'session') | trim }}
+{{ watch('/var/log/wtmp', 'session') | trim }}
+{{ watch('/var/log/btmp', 'session') | trim }}
 
 ## 6.3.3.12 Login and logout events
--w /var/log/lastlog -p wa -k logins
+{{ watch('/var/log/lastlog', 'logins') | trim }}
 -w /var/run/faillock -p wa -k logins
 
 ## 6.3.3.13 File deletion events
 {% for a in archs %}
--a always,exit -F arch={{ a }} -S rename,unlink,unlinkat,renameat -F auid>={{ uidmin }} -F auid!=unset -F key=delete
+-a always,exit -F arch={{ a }} -S rename,unlink,unlinkat,renameat,renameat2 -F auid>={{ uidmin }} -F auid!=unset -F key=delete
 {% endfor %}
 
 ## 6.3.3.14 Mandatory access control changes
--w /etc/selinux -p wa -k MAC-policy
--w /usr/share/selinux -p wa -k MAC-policy
+{{ watch('/etc/selinux/', 'MAC-policy', dir=true) | trim }}
+{{ watch('/usr/share/selinux/', 'MAC-policy', dir=true) | trim }}
 
 ## 6.3.3.15-6.3.3.18 chcon, setfacl, chacl, usermod
--a always,exit -F path=/usr/bin/chcon -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k perm_chng
--a always,exit -F path=/usr/bin/setfacl -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k perm_chng
--a always,exit -F path=/usr/bin/chacl -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k perm_chng
--a always,exit -F path=/usr/sbin/usermod -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k usermod
+{{ run('/usr/bin/chcon', 'perm_chng') | trim }}
+{{ run('/usr/bin/setfacl', 'perm_chng') | trim }}
+{{ run('/usr/bin/chacl', 'perm_chng') | trim }}
+{{ run('/usr/sbin/usermod', 'usermod') | trim }}
 
 ## 6.3.3.19 Kernel module loading, unloading and modification
 {% if ansible_facts.architecture == 'x86_64' %}
--a always,exit -F arch=b64 -S init_module,finit_module,delete_module,create_module,query_module -F auid>={{ uidmin }} -F auid!=unset -k kernel_modules
+{%   for a in archs %}
+-a always,exit -F arch={{ a }} -S init_module,finit_module,delete_module,create_module,query_module -F auid>={{ uidmin }} -F auid!=unset -k kernel_modules
+{%   endfor %}
 {% else %}
 -a always,exit -F arch=b64 -S init_module,finit_module,delete_module -F auid>={{ uidmin }} -F auid!=unset -k kernel_modules
 {% endif %}
--a always,exit -F path=/usr/bin/kmod -F perm=x -F auid>={{ uidmin }} -F auid!=unset -k kernel_modules
+{{ run('/usr/bin/kmod', 'kernel_modules') | trim }}
