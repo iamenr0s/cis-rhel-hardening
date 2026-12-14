@@ -15,19 +15,6 @@
 - name: 1.1.2.x | Partition mount options
   when: cis_partition_mount_options | bool
   block:
-    - name: 1.1.2.2.x | Ensure /dev/shm has a hardened fstab entry
-      ansible.posix.mount:
-        path: /dev/shm
-        src: tmpfs
-        fstype: tmpfs
-        opts: defaults,nodev,nosuid,noexec
-        state: present
-      when:
-        - cis_dev_shm_fstab_entry | bool
-        - ansible_facts.mounts | selectattr('mount', 'equalto', '/dev/shm') | list | length > 0
-      register: _cis_devshm
-      notify: Remount /dev/shm
-
     - name: 1.1.2.x | Read /etc/fstab
       ansible.builtin.slurp:
         src: /etc/fstab
@@ -38,7 +25,20 @@
         _cis_fstab: >-
           {{ (_cis_fstab_raw.content | b64decode).splitlines()
              | reject('match', '^\s*(#|$)') | map('split') | list }}
-        _cis_mounted_paths: "{{ ansible_facts.mounts | map(attribute='mount') | list }}"
+
+    - name: 1.1.2.2.x | Ensure /dev/shm has a hardened fstab entry
+      ansible.posix.mount:
+        path: /dev/shm
+        src: tmpfs
+        fstype: tmpfs
+        opts: defaults,nodev,nosuid,noexec
+        state: present
+      when:
+        - cis_dev_shm_fstab_entry | bool
+        - "'/dev/shm' in _cis_mounted_paths"
+        # An existing entry keeps its own options (e.g. size=) and is hardened below.
+        - _cis_fstab | selectattr('1', 'equalto', '/dev/shm') | list | length == 0
+      notify: Remount /dev/shm
 
     - name: 1.1.2.x | Report mount points that are not separate partitions
       ansible.builtin.set_fact:
@@ -47,6 +47,17 @@
       loop_control:
         label: "{{ item.path }}"
       when: item.path not in _cis_mounted_paths
+
+    - name: 1.1.2.x | Report mounts without an fstab entry (e.g. systemd tmp.mount)
+      ansible.builtin.set_fact:
+        _cis_findings: "{{ _cis_findings + ['1.1.2.x ' ~ item.path ~ ' is mounted but not in /etc/fstab; its options were not changed'] }}"
+      loop: "{{ cis_partitions }}"
+      loop_control:
+        label: "{{ item.path }}"
+      when:
+        - item.path in _cis_mounted_paths
+        - _cis_fstab | selectattr('1', 'equalto', item.path) | list | length == 0
+        - not (item.path == '/dev/shm' and cis_dev_shm_fstab_entry | bool)
 
     - name: 1.1.2.x | Add nodev/nosuid/noexec options to existing fstab entries
       ansible.posix.mount:

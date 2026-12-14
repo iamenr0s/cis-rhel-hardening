@@ -16,6 +16,11 @@ cis_active_levels: >-
      + (['l2'] if cis_l2 | bool else [])
      + (['l2_server'] if cis_l2_server | bool else []) }}
 
+# Nothing is changed: --check, or the audit's drift run, where ansible_check_mode
+# is false. Packages a dry run reports as installed are not there, so the tasks
+# that need them are skipped.
+_cis_dry_run: "{{ ansible_check_mode or not (cis_remediate | bool) }}"
+
 # Kernel modules to disable for 1.1.1.x
 cis_fs_modules_disabled: >-
   {{ (cis_fs_modules_l1 if cis_disable_fs_modules_l1 | bool else [])
@@ -51,6 +56,8 @@ cis_os_matrix:
     yescrypt: true
     sha1_in_certs: true
     network_scripts: false        # /etc/sysconfig/network-scripts is gone in EL10
+    audit_rules_package: true     # auditctl, augenrules and rules.d moved to audit-rules
+    autrace: false                # removed in audit 4
 
 cis_os: "{{ cis_os_matrix[ansible_facts.distribution_major_version | string] | default({}) }}"
 

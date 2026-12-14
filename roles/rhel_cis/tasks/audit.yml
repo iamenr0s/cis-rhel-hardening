@@ -62,7 +62,6 @@
       ansible.builtin.set_fact:
         _cis_audit_exists: >-
           {{ _cis_audit_paths.results | selectattr('stat.exists') | map(attribute='item') | list }}
-        _cis_audit_mounts: "{{ ansible_facts.mounts | map(attribute='mount') | list }}"
 
     - name: Audit | Create the goss work directory
       ansible.builtin.file:

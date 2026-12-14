@@ -37,7 +37,8 @@
 
     - name: 6.1.1 | Initialise the AIDE database (can take many minutes)
       ansible.builtin.command: aide --init
-      async: "{{ cis_aide_init_timeout }}"
+      # ansible-core 2.16 (EL8) refuses async in check mode
+      async: "{{ 0 if _cis_dry_run else cis_aide_init_timeout }}"
       poll: 15
       when: not _cis_aide_db.stat.exists
       changed_when: true
@@ -91,6 +92,7 @@
         enabled: true
         state: started
         daemon_reload: "{{ _cis_aide_units is changed }}"
+      when: not (_cis_dry_run and _cis_aide_units is changed)
 
 # --- 6.2.x System logging ----------------------------------------------------
 - name: 6.2.x | System logging
@@ -139,12 +141,14 @@
           ansible.builtin.dnf:
             name: rsyslog
             state: present
+          register: _cis_rsyslog_installed
 
         - name: 6.2.3.2 | Ensure rsyslog is enabled and active
           ansible.builtin.systemd_service:
             name: rsyslog
             enabled: true
             state: started
+          when: not (_cis_dry_run and _cis_rsyslog_installed is changed)
 
         - name: 6.2.3.4 | Ensure rsyslog log file creation mode
           ansible.builtin.copy:
@@ -211,8 +215,9 @@
   block:
     - name: 6.3.1.1 | Ensure auditd packages are installed
       ansible.builtin.dnf:
-        name: [audit, audit-libs]
+        name: "{{ ['audit', 'audit-libs'] + (['audit-rules'] if cis_os.audit_rules_package | default(false) else []) }}"
         state: present
+      register: _cis_auditd_installed
 
     - name: 6.3.1.2/6.3.1.3 | Enable auditing for processes that start before auditd
       ansible.builtin.command: >-
@@ -229,6 +234,7 @@
         name: auditd
         enabled: true
         state: started
+      when: not (_cis_dry_run and _cis_auditd_installed is changed)
 
     - name: 6.3.2.x | Configure auditd data retention
       ansible.builtin.lineinfile:
@@ -245,10 +251,13 @@
         - { key: disk_error_action, value: "{{ cis_auditd_disk_error_action }}" }
       loop_control:
         label: "{{ item.key }}"
+      when: not (_cis_dry_run and _cis_auditd_installed is changed)
       notify: Restart auditd
 
     - name: 6.3.3.x | Audit rules
-      when: cis_auditd_rules | bool
+      when:
+        - cis_auditd_rules | bool
+        - not (_cis_dry_run and _cis_auditd_installed is changed)
       block:
         - name: 6.3.3.6 | Find privileged (setuid/setgid) programs
           ansible.builtin.shell: |
@@ -290,7 +299,7 @@
         state: directory
         owner: root
         group: root
-        mode: "0750"
+        mode: "g-w,o-rwx"  # 0750 or stricter: the audit package resets it to 0700
 
     - name: 6.3.4.x | Ensure audit log file permissions
       ansible.builtin.shell: |
@@ -318,10 +327,7 @@
         owner: root
         group: root
         mode: "go-w"
-      loop:
-        - /sbin/auditctl
-        - /sbin/aureport
-        - /sbin/ausearch
-        - /sbin/autrace
-        - /sbin/auditd
-        - /sbin/augenrules
+      loop: >-
+        {{ ['/sbin/auditctl', '/sbin/aureport', '/sbin/ausearch', '/sbin/auditd', '/sbin/augenrules']
+           + (['/sbin/autrace'] if cis_os.autrace | default(true) else []) }}
+      when: not (_cis_dry_run and _cis_auditd_installed is changed)

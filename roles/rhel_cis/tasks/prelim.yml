@@ -88,6 +88,17 @@
   ansible.builtin.set_fact:
     _cis_unit_files: "{{ _cis_unit_files_raw.stdout_lines | map('split') | map('first') | list }}"
 
+# ansible_facts.mounts leaves out tmpfs, so /dev/shm and a tmpfs /tmp are not in it.
+- name: prelim | List mounted filesystems
+  ansible.builtin.command: findmnt -rno TARGET
+  register: _cis_findmnt
+  changed_when: false
+  check_mode: false
+
+- name: prelim | Record the mount points
+  ansible.builtin.set_fact:
+    _cis_mounted_paths: "{{ _cis_findmnt.stdout_lines | unique | list }}"
+
 - name: prelim | Read kernel arguments
   ansible.builtin.command: grubby --info=ALL
   register: _cis_grubby_info

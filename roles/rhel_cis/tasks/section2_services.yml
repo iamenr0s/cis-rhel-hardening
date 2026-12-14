@@ -78,6 +78,7 @@
       ansible.builtin.dnf:
         name: chrony
         state: present
+      register: _cis_chrony_installed
 
     - name: 2.3.2 | Ensure configured time servers are present
       ansible.builtin.lineinfile:
@@ -85,6 +86,7 @@
         regexp: '^\s*server\s+{{ item | regex_escape }}(\s|$)'
         line: "server {{ item }} iburst"
       loop: "{{ cis_chrony_servers }}"
+      when: not (_cis_dry_run and _cis_chrony_installed is changed)
       notify: Restart chronyd
 
     - name: 2.3.2 | Remove the default pool when own servers are configured
@@ -95,6 +97,7 @@
       when:
         - cis_chrony_remove_default_pool | bool
         - cis_chrony_servers | length > 0
+        - not (_cis_dry_run and _cis_chrony_installed is changed)
       notify: Restart chronyd
 
     - name: 2.3.3 | Check for /etc/sysconfig/chronyd
@@ -115,6 +118,7 @@
         name: chronyd
         enabled: true
         state: started
+      when: not (_cis_dry_run and _cis_chrony_installed is changed)
 
 # --- 2.4.x Job schedulers ----------------------------------------------------
 - name: 2.4.x | cron and at
