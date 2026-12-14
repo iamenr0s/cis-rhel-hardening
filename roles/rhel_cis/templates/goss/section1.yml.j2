@@ -81,7 +81,7 @@ command:
     stdout: ['/install /bin/false/']
     timeout: 10000
 {% endfor %}
-{% for partition in cis_partitions if cis_partition_mount_options | bool and partition.path in _cis_audit_mounts %}
+{% for partition in cis_partitions if cis_partition_mount_options | bool and partition.path in _cis_mounted_paths %}
   mountopts-{{ partition.path }}:
     title: 'CIS 1.1.2.x - {{ partition.path }} mounted with {{ partition.opts | join(',') }}'
     exec: findmnt -n -o OPTIONS {{ partition.path }}

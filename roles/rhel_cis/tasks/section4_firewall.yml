@@ -51,10 +51,10 @@
         name: firewalld
         enabled: true
         state: started
+      when: not (_cis_dry_run and _cis_firewalld_installed is changed)
 
     - name: 4.2.x | Configure firewalld (needs a running firewalld; skipped in a dry run before first start)
-      # ansible_check_mode is false in the audit drift run, so test cis_remediate too
-      when: (cis_remediate | bool and not ansible_check_mode) or (_cis_firewalld_active.stdout | trim == 'active')
+      when: not _cis_dry_run or (_cis_firewalld_active.stdout | trim == 'active')
       block:
         - name: 4.2.x | Ensure the default zone is set
           ansible.builtin.command: firewall-cmd --get-default-zone

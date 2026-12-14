@@ -18,6 +18,7 @@ scenario:
     - syntax
     - create
     - prepare
+    - check  # dry run on a host that is not hardened yet
     - converge
     - idempotence
     - verify
