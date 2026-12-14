@@ -1,0 +1,86 @@
+---
+# Make the minimal image look like a normal server installation.
+- name: Prepare
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_user: root
+  tasks:
+    - name: Wait for systemd to finish starting
+      ansible.builtin.command: systemctl is-system-running --wait  # noqa command-instead-of-module - read-only wait
+      register: _systemd
+      changed_when: false
+      failed_when: _systemd.stdout not in ['running', 'degraded']
+
+    - name: Install packages a server normally has
+      ansible.builtin.dnf:
+        name:
+          - authselect
+          - chrony
+          - cronie
+          - openssh-server
+          - procps-ng
+          - rsyslog
+          - systemd-udev
+        state: present
+
+    - name: Run chronyd without clock control, which a container does not have
+      ansible.builtin.lineinfile:
+        path: /etc/sysconfig/chronyd
+        regexp: ^OPTIONS=
+        line: OPTIONS="-F 2 -x"
+
+    - name: List the authselect profiles
+      ansible.builtin.command: authselect list
+      register: _authselect
+      changed_when: false
+
+    # The image has none, and the role only hardens PAM that authselect manages.
+    - name: Select the profile for local accounts (local on EL10, minimal before)
+      ansible.builtin.command: >-
+        authselect select {{ 'local' if _authselect.stdout is search('- local') else 'minimal' }} --force
+      changed_when: true
+
+    # An Ubuntu host applies its AppArmor profile for /usr/sbin/rsyslogd inside the
+    # container too, and systemd then cannot stop it. Another path avoids that.
+    - name: Copy rsyslogd to a path without an AppArmor profile
+      ansible.builtin.copy:
+        src: /usr/sbin/rsyslogd
+        dest: /usr/local/sbin/rsyslogd
+        remote_src: true
+        mode: "0755"
+
+    - name: Create the rsyslog drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/rsyslog.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Run rsyslogd from that path
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/rsyslog.service.d/molecule.conf
+        content: |
+          [Service]
+          ExecStart=
+          ExecStart=/usr/local/sbin/rsyslogd -n $SYSLOGD_OPTIONS
+        mode: "0644"
+
+    - name: Load the drop-in
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Create the SSH host keys
+      ansible.builtin.command: ssh-keygen -A
+      args:
+        creates: /etc/ssh/ssh_host_ed25519_key
+
+    - name: Create a sudo user for Ansible
+      ansible.builtin.user:
+        name: ansible
+
+    - name: Allow the user to use sudo without a password
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/ansible
+        content: "ansible ALL=(ALL) NOPASSWD: ALL\n"
+        mode: "0440"
+        validate: visudo -cf %s

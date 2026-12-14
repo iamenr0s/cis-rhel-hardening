@@ -16,6 +16,14 @@
         group: root
         mode: "0600"
 
+    - name: 5.1.1 | Ensure the sshd drop-in directory exists (missing on EL8)
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
     - name: 5.1.1 | Find sshd_config drop-ins
       ansible.builtin.find:
         paths: /etc/ssh/sshd_config.d

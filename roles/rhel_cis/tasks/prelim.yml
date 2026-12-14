@@ -105,7 +105,7 @@
   ansible.builtin.shell: |
     set -o pipefail
     # 1. crypto-policies understands etm@SSH (needed for NO-SSHETM)
-    if grep -rqsw 'etm' /usr/share/crypto-policies/python/; then echo "etm=yes"; else echo "etm=no"; fi
+    if grep -rqs 'DISABLE_ETM' /usr/share/crypto-policies/python/; then echo "etm=yes"; else echo "etm=no"; fi
     # 2. pam_pwhistory reads /etc/security/pwhistory.conf
     if grep -qs 'pwhistory.conf' /usr/lib64/security/pam_pwhistory.so; then echo "pwhistory_conf=yes"; else echo "pwhistory_conf=no"; fi
     # 3. kernel runs 32-bit syscalls (decides whether arch=b32 audit rules are valid)

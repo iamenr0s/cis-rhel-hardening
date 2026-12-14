@@ -606,6 +606,8 @@ before/after comparison for a fleet.
 ├── ansible.cfg
 ├── requirements.yml               # collections for ansible-core 2.17+
 ├── requirements-el8.yml           # collections pinned for ansible-core 2.16 (EL8)
+├── requirements-lint.txt          # linter versions used in CI
+├── requirements-molecule.txt      # Molecule version used in CI
 ├── site.yml                       # remediation playbook (live hosts)
 ├── audit.yml                      # read-only goss audit playbook
 ├── scan.yml                       # OpenSCAP CIS score for any host
@@ -626,6 +628,7 @@ before/after comparison for a fleet.
     ├── vars/main.yml              # profile helpers, EL8/9/10 matrix, crypto modules
     ├── handlers/main.yml
     ├── templates/                 # sshd drop-in, audit rules, dconf, goss/section<N> checks
+    ├── molecule/default/          # container test: converge, idempotence, goss audit
     └── tasks/
         ├── main.yml
         ├── prelim.yml             # OS/version checks, safety gate, lockout protection, host probes

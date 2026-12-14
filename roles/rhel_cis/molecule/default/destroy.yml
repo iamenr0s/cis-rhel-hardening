@@ -1,0 +1,10 @@
+---
+- name: Destroy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Remove the container
+      containers.podman.podman_container:
+        name: rhel-cis-molecule
+        state: absent

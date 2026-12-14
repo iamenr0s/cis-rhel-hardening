@@ -1,0 +1,2 @@
+# Version used by .github/workflows/molecule.yml
+molecule==26.12.0
