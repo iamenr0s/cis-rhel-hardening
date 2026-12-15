@@ -20,7 +20,7 @@ permissions:
 jobs:
   rhel_cis:
     name: rhel_cis on ${{ matrix.distro }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
