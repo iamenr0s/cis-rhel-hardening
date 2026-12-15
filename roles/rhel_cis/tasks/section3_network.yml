@@ -80,6 +80,15 @@
     _cis_kmods: "{{ cis_net_modules }}"
   when: cis_disable_net_modules | bool
 
+- name: 3.2.x | Disable the modules this version's benchmark adds (atm, can, firewire-core)
+  ansible.builtin.include_tasks: _kmod_disable.yml
+  vars:
+    _cis_kmod_ref: "1.1.1.x/3.2.x"
+    _cis_kmods: "{{ cis_extra_modules }}"
+  when:
+    - cis_disable_extra_modules | bool
+    - cis_extra_modules | length > 0
+
 # --- 3.3.x Network kernel parameters -----------------------------------------
 - name: 3.3.x | Network kernel parameters
   when: cis_network_sysctl | bool
@@ -91,7 +100,9 @@
         sysctl_file: /etc/sysctl.d/60-cis-network.conf
         state: present
         reload: true
-      loop: "{{ ['net.ipv4.ip_forward'] + (['net.ipv6.conf.all.forwarding'] if _cis_ipv6_proc.stat.exists else []) }}"
+      loop: >-
+        {{ ['net.ipv4.ip_forward', 'net.ipv4.conf.all.forwarding', 'net.ipv4.conf.default.forwarding']
+           + (['net.ipv6.conf.all.forwarding', 'net.ipv6.conf.default.forwarding'] if _cis_ipv6_proc.stat.exists else []) }}
       when: cis_disable_ip_forwarding | bool
 
     - name: 3.3.x | IPv4 kernel parameters

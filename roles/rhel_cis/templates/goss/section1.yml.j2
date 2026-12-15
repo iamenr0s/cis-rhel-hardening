@@ -10,6 +10,9 @@ kernel-param:
 {% if cis_core_dumps_restricted | bool %}
   fs.suid_dumpable: {value: '0'}
 {% endif %}
+{% if cis_dmesg_restrict | bool %}
+  kernel.dmesg_restrict: {value: '1'}
+{% endif %}
 
 package:
 {% if cis_selinux | bool and cis_remove_mcstrans | bool %}

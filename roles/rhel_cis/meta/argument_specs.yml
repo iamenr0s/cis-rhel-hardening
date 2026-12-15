@@ -140,6 +140,9 @@ argument_specs:
       cis_core_dumps_restricted:
         description: Disable core dumps (1.5.3, 1.5.4).
         type: bool
+      cis_dmesg_restrict:
+        description: Let only root read the kernel log (kernel.dmesg_restrict). On by default on RHEL 8 and 10.
+        type: bool
       cis_remove_prelink:
         description: Undo prelinking and remove prelink (1.5.5).
         type: bool
@@ -257,6 +260,13 @@ argument_specs:
         type: bool
       cis_net_modules:
         description: Network protocol kernel modules to disable.
+        type: list
+        elements: str
+      cis_disable_extra_modules:
+        description: Disable the modules in cis_extra_modules. can breaks CAN bus devices, firewire-core FireWire.
+        type: bool
+      cis_extra_modules:
+        description: Modules the host's benchmark adds. Defaults to atm, can and firewire-core on RHEL 8 and 10.
         type: list
         elements: str
       cis_network_sysctl:

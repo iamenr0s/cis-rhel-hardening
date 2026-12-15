@@ -13,5 +13,7 @@ cis_disable_fs_modules_l1: false
 cis_disable_fs_modules_l2: false
 cis_disable_usb_storage: false
 cis_disable_net_modules: false
+cis_disable_extra_modules: false
+cis_dmesg_restrict: false
 cis_partition_mount_options: false
 cis_dev_shm_fstab_entry: false
