@@ -94,6 +94,14 @@ file:
 {% endif %}
 
 command:
+{% if cis_default_umask | bool %}
+  shell-umask:
+    title: 'CIS 5.4.3.3 - no weaker umask in /etc/bashrc or /etc/profile'
+    exec: >-
+      grep -hE '^[^#]*\bumask[[:space:]]+0?[0-7]{3}[[:space:]]*$' /etc/bashrc /etc/profile | grep -vE 'umask[[:space:]]+0?{{ cis_umask_value | regex_replace('^0', '') }}[[:space:]]*$'
+    exit-status: 1
+    stdout: ['!/./']
+{% endif %}
 {% if check_ssh %}
   sshd-effective-config:
     title: 'CIS 5.1.4-5.1.22 - sshd effective configuration'

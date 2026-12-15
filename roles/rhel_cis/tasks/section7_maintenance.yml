@@ -107,8 +107,8 @@
       ansible.builtin.shell: |
         set -o pipefail
         home={{ item.item.value[4] | quote }}
-        find "$home" -maxdepth 1 -type f -name '.*' \( -perm /0022 -o \( -name '.netrc' -perm /0177 \) \) \
-          -print -exec chmod go-w {} + | wc -l
+        find "$home" -maxdepth 1 -type f -name '.*' \( -perm /0037 -o \( -name '.netrc' -perm /0177 \) \) \
+          -print -exec chmod g-wx,o-rwx {} + | wc -l
         find "$home" -maxdepth 1 -type f -name '.netrc' -exec chmod 0600 {} +
       args:
         executable: /bin/bash
@@ -121,6 +121,12 @@
         - cis_dot_files | bool
         - item.stat.exists
         - item.item.value[4] != '/'
+
+    - name: 7.2.9 | Restrict the dot files new users get from /etc/skel
+      ansible.builtin.command: find /etc/skel -maxdepth 1 -type f -name '.*' -perm /0037 -print -exec chmod g-wx,o-rwx {} +
+      register: _cis_skel_dotfiles
+      changed_when: _cis_skel_dotfiles.stdout | length > 0
+      when: cis_dot_files | bool
 
     - name: 7.2.9 | Look for .forward and .rhosts files
       ansible.builtin.shell: >-
