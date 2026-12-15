@@ -369,6 +369,7 @@ Review these before the first run. Each one has a toggle in
 | **noexec on /tmp, /var/tmp, /dev/shm** | Breaks installers and applications that execute from temp directories. Filesystems are remounted immediately by default. | `cis_partitions`, `cis_partition_remount` |
 | **overlay disabled (opt-in, CIS RHEL 10)** | Breaks podman, docker, containerd, Kubernetes and toolbox. Off by default on every version. | `cis_disable_overlay` |
 | **usb-storage, squashfs, udf disabled** | USB disks stop working. udf is needed for provisioning on some clouds (e.g. Azure). | `cis_disable_usb_storage`, `cis_fs_modules_l2` |
+| **can, firewire-core, atm disabled (RHEL 8 and 10)** | CAN bus devices (vehicles, industrial equipment) and FireWire devices stop working. | `cis_disable_extra_modules`, `cis_extra_modules` |
 | **auditd (L2)** `admin_space_left_action = single`, `disk_full_action = single` | When the audit partition fills, **the host drops to single-user mode**. `keep_logs` never deletes logs. Size and monitor `/var/log/audit`. | `cis_auditd_*` |
 | **Immutable audit rules (L2)** | Audit rule changes need a reboot. | `cis_auditd_immutable` |
 | **AIDE database build** | Heavy disk I/O for several minutes on the first run. | `cis_aide` |

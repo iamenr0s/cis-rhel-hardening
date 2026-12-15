@@ -243,6 +243,7 @@
     - { name: kernel.randomize_va_space, value: "2", enabled: "{{ cis_aslr }}" }          # 1.5.1
     - { name: kernel.yama.ptrace_scope, value: "1", enabled: "{{ cis_ptrace_scope }}" }    # 1.5.2
     - { name: fs.suid_dumpable, value: "0", enabled: "{{ cis_core_dumps_restricted }}" }
+    - { name: kernel.dmesg_restrict, value: "1", enabled: "{{ cis_dmesg_restrict }}" }
   loop_control:
     label: "{{ item.name }}"
   when: item.enabled | bool

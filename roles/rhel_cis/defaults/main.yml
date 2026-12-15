@@ -149,6 +149,8 @@ cis_grub_config_permissions: "{{ cis_l1 }}"
 cis_aslr: "{{ cis_l1 }}"
 cis_ptrace_scope: "{{ cis_l1 }}"
 cis_core_dumps_restricted: "{{ cis_l1 }}"
+# kernel.dmesg_restrict=1: only root reads the kernel log. RHEL 8 and 10 only.
+cis_dmesg_restrict: "{{ cis_os.dmesg_restrict | default(false) }}"
 cis_remove_prelink: "{{ cis_l1 }}"
 cis_disable_abrt: "{{ cis_l1 }}"
 
@@ -260,6 +262,10 @@ cis_disable_bluetooth: "{{ cis_l1_server_l2_ws }}"
 # 3.2.x  Uncommon network protocol kernel modules (L2)
 cis_disable_net_modules: "{{ cis_l2 }}"
 cis_net_modules: [dccp, tipc, rds, sctp]
+# Level 1 in the RHEL 8 and 10 benchmarks only. can breaks CAN bus devices
+# (vehicles, industrial equipment); firewire-core breaks FireWire devices.
+cis_disable_extra_modules: "{{ cis_l1 }}"
+cis_extra_modules: "{{ cis_os.extra_modules | default([]) }}"
 
 # 3.3.x  Network kernel parameters
 cis_network_sysctl: "{{ cis_l1 }}"

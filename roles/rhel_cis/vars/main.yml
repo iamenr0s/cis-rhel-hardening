@@ -44,6 +44,8 @@ cis_os_matrix:
     yescrypt: false
     sha1_in_certs: false          # crypto-policies on EL8 has no sha1_in_certs key
     network_scripts: true
+    extra_modules: [atm, can, firewire-core]   # Level 1 in the RHEL 8 and 10 benchmarks only
+    dmesg_restrict: true
     audit_watch_by_syscall: false # audit file watches as "-w", not "-a ... -F path="
     audit_exec_arch: false        # audit rules for programs name the architecture
   "9":
@@ -62,6 +64,8 @@ cis_os_matrix:
     yescrypt: true
     sha1_in_certs: true
     network_scripts: false        # /etc/sysconfig/network-scripts is gone in EL10
+    extra_modules: [atm, can, firewire-core]
+    dmesg_restrict: true
     audit_rules_package: true     # auditctl, augenrules and rules.d moved to audit-rules
     autrace: false                # removed in audit 4
     audit_watch_by_syscall: true

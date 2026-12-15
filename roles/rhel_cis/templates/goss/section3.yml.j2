@@ -6,11 +6,12 @@ service:
 {% endif %}
 
 command:
-{% for module in cis_net_modules if cis_disable_net_modules | bool %}
+{% for module in (cis_net_modules if cis_disable_net_modules | bool else [])
+                + (cis_extra_modules if cis_disable_extra_modules | bool else []) %}
   kmod-{{ module }}:
     title: 'CIS 3.2.x - {{ module }} kernel module is disabled and not loaded'
     exec: >-
-      ! grep -q '^{{ module }} ' /proc/modules && modprobe -n -v {{ module }}
+      ! grep -q '^{{ module | replace('-', '_') }} ' /proc/modules && modprobe -n -v {{ module }}
     exit-status: 0
     stdout: ['/install /bin/false/']
     timeout: 10000
@@ -20,8 +21,11 @@ kernel-param:
 {% if cis_network_sysctl | bool %}
 {%   if cis_disable_ip_forwarding | bool %}
   net.ipv4.ip_forward: {value: '0'}
+  net.ipv4.conf.all.forwarding: {value: '0'}
+  net.ipv4.conf.default.forwarding: {value: '0'}
 {%     if has_ipv6 %}
   net.ipv6.conf.all.forwarding: {value: '0'}
+  net.ipv6.conf.default.forwarding: {value: '0'}
 {%     endif %}
 {%   endif %}
 {%   for name, value in cis_sysctl_ipv4.items() %}
