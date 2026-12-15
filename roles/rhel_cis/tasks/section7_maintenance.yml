@@ -122,6 +122,25 @@
         - item.stat.exists
         - item.item.value[4] != '/'
 
+    # EL10's rootfiles package resets root's dot files to 0644 at every boot.
+    - name: 7.2.9 | Look for the rootfiles tmpfiles.d entry
+      ansible.builtin.slurp:
+        src: /usr/lib/tmpfiles.d/rootfiles.conf
+      register: _cis_rootfiles_tmpfiles
+      failed_when: false
+      when: cis_dot_files | bool
+
+    - name: 7.2.9 | Keep root's dot files at 0640 after a reboot
+      ansible.builtin.copy:
+        dest: /etc/tmpfiles.d/rootfiles.conf
+        content: "{{ _cis_rootfiles_tmpfiles.content | b64decode | regex_replace('(?m)^(C\\s+\\S+\\s+)0?644\\b', '\\g<1>0640') }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when:
+        - cis_dot_files | bool
+        - _cis_rootfiles_tmpfiles.content is defined
+
     - name: 7.2.9 | Restrict the dot files new users get from /etc/skel
       ansible.builtin.command: find /etc/skel -maxdepth 1 -type f -name '.*' -perm /0037 -print -exec chmod g-wx,o-rwx {} +
       register: _cis_skel_dotfiles

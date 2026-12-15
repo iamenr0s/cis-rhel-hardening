@@ -1,0 +1,41 @@
+---
+- name: Create
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    _kvm_inventory: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/inventory"
+    _kvm_vagrant_env:
+      VAGRANT_CWD: "{{ lookup('env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
+      VAGRANT_DOTFILE_PATH: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/vagrant"
+  tasks:
+    - name: Start the VM
+      ansible.builtin.command: vagrant up --provider libvirt
+      environment: "{{ _kvm_vagrant_env }}"
+      changed_when: true
+
+    - name: Read the VM's SSH settings
+      ansible.builtin.command: vagrant ssh-config
+      environment: "{{ _kvm_vagrant_env }}"
+      register: _kvm_ssh
+      changed_when: false
+
+    - name: Create the inventory directory
+      ansible.builtin.file:
+        path: "{{ _kvm_inventory }}"
+        state: directory
+        mode: "0700"
+
+    - name: Write the inventory
+      ansible.builtin.copy:
+        dest: "{{ _kvm_inventory }}/hosts.yml"
+        mode: "0600"
+        content: |
+          all:
+            hosts:
+              rhel-cis-kvm:
+                ansible_host: {{ _kvm_ssh.stdout | regex_search('HostName (\S+)', '\1') | first }}
+                ansible_port: {{ _kvm_ssh.stdout | regex_search('Port (\d+)', '\1') | first }}
+                ansible_user: {{ _kvm_ssh.stdout | regex_search('User (\S+)', '\1') | first }}
+                ansible_ssh_private_key_file: {{ _kvm_ssh.stdout | regex_search('IdentityFile (\S+)', '\1') | first }}
+                ansible_ssh_common_args: -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes

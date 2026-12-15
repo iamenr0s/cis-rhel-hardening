@@ -630,6 +630,7 @@ before/after comparison for a fleet.
     ├── handlers/main.yml
     ├── templates/                 # sshd drop-in, audit rules, dconf, goss/section<N> checks
     ├── molecule/default/          # container test: converge, idempotence, goss audit
+    ├── molecule/kvm/              # VM test: also reboots and scores with OpenSCAP
     └── tasks/
         ├── main.yml
         ├── prelim.yml             # OS/version checks, safety gate, lockout protection, host probes
