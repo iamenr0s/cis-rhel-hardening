@@ -7,8 +7,10 @@ name: Molecule
       - main
     paths:
       - roles/rhel_cis/**
+      - roles/cis_scan/**
       - requirements*
       - .github/workflows/molecule.yml
+      - .github/scripts/**
   # No path filter: main requires these checks, and a skipped workflow would
   # leave a pull request waiting for them forever.
   pull_request:
@@ -82,6 +84,7 @@ jobs:
         run: sg libvirt -c "env LD_LIBRARY_PATH='$LD_LIBRARY_PATH' molecule test"
         env:
           MOLECULE_DISTRO: ${{ matrix.distro }}
+          CIS_SCAN_REPORT_DIR: ${{ runner.temp }}/cis-scan
 
       # Molecule already does this, unless the job is cancelled or times out.
       - name: Remove the VM
@@ -90,3 +93,54 @@ jobs:
         run: sg libvirt -c "env LD_LIBRARY_PATH='$LD_LIBRARY_PATH' molecule destroy"
         env:
           MOLECULE_DISTRO: ${{ matrix.distro }}
+
+      - name: Keep the OpenSCAP report
+        if: always() && steps.molecule.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: cis-scan-${{ matrix.distro }}
+          path: ${{ runner.temp }}/cis-scan
+          if-no-files-found: ignore  # the tests can fail before the scan
+          overwrite: true  # when the job runs again
+
+  # main is protected, so the history has its own branch.
+  scores:
+    name: Record the CIS scores
+    needs: rhel_cis
+    # Also when a score is too low: that belongs in the history.
+    if: "!cancelled() && github.event_name == 'push'"
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: cis-scores
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Get the scan results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: cis-scan-*
+          path: ${{ runner.temp }}/cis-scan
+
+      - name: Update the cis-scores branch
+        run: |
+          history="$RUNNER_TEMP/history"
+          if git ls-remote --exit-code origin refs/heads/cis-scores; then
+            git fetch --depth=1 origin cis-scores
+            git worktree add --detach "$history" FETCH_HEAD
+          else
+            git worktree add --orphan -b cis-scores "$history"
+          fi
+          mkdir -p "$RUNNER_TEMP/cis-scan"
+          python3 .github/scripts/cis_scores.py "$RUNNER_TEMP/cis-scan" "$history" \
+            "$GITHUB_RUN_ID" "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          cd "$history"
+          git add --all
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --message "Add the scores of ${GITHUB_SHA::7}"
+          git push origin HEAD:refs/heads/cis-scores
