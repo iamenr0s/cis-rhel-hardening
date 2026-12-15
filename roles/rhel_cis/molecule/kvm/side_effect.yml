@@ -1,0 +1,8 @@
+---
+- name: Reboot
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Reboot the VM
+      ansible.builtin.reboot:

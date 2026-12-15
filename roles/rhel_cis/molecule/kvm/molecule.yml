@@ -1,0 +1,29 @@
+---
+# Runs the role on a KVM virtual machine (Vagrant with vagrant-libvirt), so the
+# kernel, auditd, SELinux and boot controls are tested too. Local only, not in CI.
+#   MOLECULE_DISTRO=almalinux10 molecule test -s kvm
+# Add --parallel to run several distros at the same time.
+ansible:
+  executor:
+    args:
+      ansible_playbook:
+        - --inventory=${MOLECULE_SCENARIO_DIRECTORY}/inventory/
+        - --inventory=${MOLECULE_EPHEMERAL_DIRECTORY}/inventory/
+  cfg:
+    defaults:
+      roles_path: ${MOLECULE_PROJECT_DIRECTORY}/..
+      host_key_checking: false
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - check  # dry run on a host that is not hardened yet
+    - converge
+    - side_effect  # reboot, so new audit rules, kernel settings and modules take effect
+    - idempotence
+    - verify
+    - destroy

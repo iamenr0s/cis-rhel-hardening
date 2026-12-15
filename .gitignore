@@ -4,3 +4,4 @@ inventory/hosts.ini
 *.retry
 vault.yml
 .build-keys/
+.vagrant/

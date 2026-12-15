@@ -49,6 +49,15 @@ EL8 needs `ansible-core` 2.16. Controls that need their own kernel are switched 
 in [`group_vars/all.yml`](molecule/default/inventory/group_vars/all.yml) and are not
 tested: SELinux, auditd, kernel modules, kernel-wide sysctls and mount options.
 
+The [`kvm`](molecule/kvm) scenario covers those too. It applies every Level 2 control
+to a real VM, reboots it, checks that a second run changes nothing, requires every goss
+check to pass and prints the OpenSCAP score. It needs Vagrant with `vagrant-libvirt`
+and about 2 GB of memory per VM, and is not run in CI:
+
+```bash
+MOLECULE_DISTRO=almalinux10 molecule test -s kvm  # add --parallel to overlap runs
+```
+
 ## License
 
 MIT
