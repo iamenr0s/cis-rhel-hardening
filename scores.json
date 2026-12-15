@@ -1,0 +1,204 @@
+[
+  {
+    "run": "49663953624",
+    "commit": "6a5d4db95b01338c06711c288a57abaee26e1096",
+    "systems": {
+      "almalinux10": {
+        "os": "AlmaLinux 10.3",
+        "score": 95.1,
+        "pass_rate": 96.05,
+        "scanned_at": "2026-12-15T22:50:39Z",
+        "failed_rules": [
+          {
+            "severity": "medium",
+            "title": "Ensure Active Authselect Profile Includes PAM Modules"
+          },
+          {
+            "severity": "medium",
+            "title": "Configure Periodic Execution of AIDE"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure journald and rsyslog Are Not Active Together"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure journald ForwardToSyslog is disabled"
+          },
+          {
+            "severity": "medium",
+            "title": "The Postfix package is installed"
+          },
+          {
+            "severity": "medium",
+            "title": "Install systemd-journal-remote Package"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure /var/tmp Located On Separate Partition"
+          },
+          {
+            "severity": "medium",
+            "title": "Set SSH Client Alive Count Max"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure Users Re-Authenticate for Privilege Escalation - sudo NOPASSWD"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure overlayfs kernel module is not available"
+          },
+          {
+            "severity": "low",
+            "title": "Install sequoia-sq Package"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /home Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /tmp Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var/log Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var/log/audit Located On Separate Partition"
+          }
+        ]
+      },
+      "almalinux8": {
+        "os": "AlmaLinux 8.10",
+        "score": 98.09,
+        "pass_rate": 96.51,
+        "scanned_at": "2026-12-15T22:45:02Z",
+        "failed_rules": [
+          {
+            "severity": "medium",
+            "title": "Ensure Active Authselect Profile Includes PAM Modules"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure PAM password complexity module is enabled in system-auth"
+          },
+          {
+            "severity": "medium",
+            "title": "Configure Periodic Execution of AIDE"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure journald ForwardToSyslog is disabled"
+          },
+          {
+            "severity": "medium",
+            "title": "Install systemd-journal-remote Package"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure /var/tmp Located On Separate Partition"
+          },
+          {
+            "severity": "medium",
+            "title": "Set SSH Client Alive Count Max"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure Users Re-Authenticate for Privilege Escalation - sudo NOPASSWD"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure overlayfs kernel module is not available"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /home Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /tmp Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var/log Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var/log/audit Located On Separate Partition"
+          }
+        ]
+      },
+      "almalinux9": {
+        "os": "AlmaLinux 9.9",
+        "score": 96.02,
+        "pass_rate": 96.46,
+        "scanned_at": "2026-12-15T22:42:32Z",
+        "failed_rules": [
+          {
+            "severity": "medium",
+            "title": "Ensure Active Authselect Profile Includes PAM Modules"
+          },
+          {
+            "severity": "medium",
+            "title": "Configure Periodic Execution of AIDE"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure journald and rsyslog Are Not Active Together"
+          },
+          {
+            "severity": "medium",
+            "title": "The Postfix package is installed"
+          },
+          {
+            "severity": "medium",
+            "title": "Install systemd-journal-remote Package"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure /var/tmp Located On Separate Partition"
+          },
+          {
+            "severity": "medium",
+            "title": "Set SSH Client Alive Count Max"
+          },
+          {
+            "severity": "medium",
+            "title": "Ensure Users Re-Authenticate for Privilege Escalation - sudo NOPASSWD"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /home Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /tmp Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var/log Located On Separate Partition"
+          },
+          {
+            "severity": "low",
+            "title": "Ensure /var/log/audit Located On Separate Partition"
+          }
+        ]
+      }
+    }
+  }
+]
