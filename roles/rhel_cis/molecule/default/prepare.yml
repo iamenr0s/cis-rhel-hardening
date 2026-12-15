@@ -31,3 +31,11 @@
       become: true
       changed_when: true
       when: _vm_authselect.rc != 0
+
+    # Cloud images have none. Without it nobody can use rescue mode at the console.
+    - name: Give root a random password
+      ansible.builtin.shell: set -o pipefail && echo "root:$(openssl rand -hex 32)" | chpasswd
+      args:
+        executable: /bin/bash
+      become: true
+      changed_when: true

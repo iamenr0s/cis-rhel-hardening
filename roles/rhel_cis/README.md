@@ -44,12 +44,15 @@ set up with cloud-init, then:
 2. runs the role again to prove nothing changes
 3. requires every goss check to pass
 4. checks that services, DNS, HTTPS and package installs still work
-5. prints the OpenSCAP score and the failed rules (a low score does not fail the test)
+5. prints the OpenSCAP score and the failed rules, and fails if the score is below 95
 6. deletes the VM, also when a step failed
 
 It needs an x86_64 host with KVM, `libvirt` with its `default` network and storage pool,
 `virt-install`, `xorriso`, membership of the `libvirt` group and 2 GB of memory per VM.
-CI runs the same command on GitHub's runners.
+CI runs the same command on GitHub's runners. The
+[score history](https://github.com/iamenr0s/cis-rhel-hardening/tree/cis-scores) is updated
+after each run on `main`, and every run keeps the OpenSCAP HTML reports as artifacts. Set
+`CIS_SCAN_REPORT_DIR` to keep the reports of a local run.
 
 ```bash
 pip install -r ../../requirements-molecule.txt    # plus the role's collections

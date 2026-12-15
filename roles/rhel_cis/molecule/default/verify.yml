@@ -35,13 +35,16 @@
         state: present
       changed_when: false
 
-# Reports the OpenSCAP score and failed rules; it does not fail on the score.
+# Reports the OpenSCAP score and failed rules, and fails below the minimum score.
 - name: Score the VM with OpenSCAP
   hosts: all
   become: true
   gather_facts: true
   vars:
-    cis_scan_report_dir: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/scan"
-    cis_scan_show_failed: 1000  # all of them: Molecule deletes the saved report
+    cis_scan_min_score: 95
+    cis_scan_fail_below: true
+    # Molecule deletes its own directory, so CI sets another one to keep the reports.
+    cis_scan_report_dir: "{{ lookup('env', 'CIS_SCAN_REPORT_DIR') | default(lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') ~ '/scan', true) }}"
+    cis_scan_show_failed: 1000  # all of them
   roles:
     - role: cis_scan

@@ -37,3 +37,6 @@ jobs:
 
       - name: Run ansible-lint
         run: ansible-lint
+
+      - name: Test the score history script
+        run: python3 .github/scripts/cis_scores.py --test
