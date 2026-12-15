@@ -352,8 +352,8 @@ Review these before the first run. Each one has a toggle in
 | **SSH `PermitRootLogin no`** | Anyone logging in directly as root (including Ansible) is locked out. The role aborts if Ansible itself connects as root. | `cis_ssh_permit_root_login`, `cis_lockout_protection` |
 | **SSH AllowUsers/AllowGroups** | Users not listed cannot log in. The role aborts if your Ansible user would be excluded. | `cis_ssh_allow_*`, `cis_ssh_deny_*` |
 | **SSH DisableForwarding (L2)** | Breaks port forwarding, X11, agent forwarding and jump-host workflows. | `cis_ssh_disable_forwarding` |
-| **Crypto policy** `DEFAULT:NO-SHA1:NO-WEAKMAC:NO-SSHCBC:NO-SSHCHACHA20:NO-SSHETM` | Old SSH clients, SHA-1 signed certificates/repos and legacy TLS peers stop working. Full effect after reboot. | `cis_crypto_policy`, `cis_crypto_subpolicies` |
-| **firewalld** | Enabled with only `ssh` open. Disables iptables-services and nftables.service. Breaks hosts relying on other ports or custom rules (Kubernetes/CNI, Docker, VPN). | `cis_firewall`, `cis_firewall_allowed_services`, `cis_firewall_allowed_ports` |
+| **Crypto policy** `DEFAULT:NO-SHA1:NO-WEAKMAC:NO-SSHCBC:NO-SSHCHACHA20:NO-SSHETM:NO-SSHWEAKCIPHERS:NO-SSHWEAKMACS:NO-RPMSHA1` | Old SSH clients, SHA-1 signed certificates/repos and legacy TLS peers stop working. UMAC is off for SSH, and on RHEL 10 HMAC-SHA1 too. Full effect after reboot. | `cis_crypto_policy`, `cis_crypto_subpolicies` |
+| **firewalld** | Enabled with only `ssh` open. Masks iptables-services and nftables.service. Breaks hosts relying on other ports or custom rules (Kubernetes/CNI, Docker, VPN). | `cis_firewall`, `cis_firewall_allowed_services`, `cis_firewall_allowed_ports` |
 | **IP forwarding off** | Breaks routers, VPN gateways, container hosts and Kubernetes nodes. | `cis_disable_ip_forwarding` |
 | **Strict rp_filter** | Can break asymmetric routing and multi-homed hosts. | `cis_sysctl_ipv4` |
 | **Services masked or removed** | httpd, nginx, nfs-server, rpcbind, cups, avahi, samba, snmpd... are stopped. rpcbind is needed by NFSv3. `remove` mode may also remove dependent packages. | `cis_services_required`, `cis_unneeded_service_action` |
@@ -363,7 +363,7 @@ Review these before the first run. Each one has a toggle in
 | **Password aging on existing users** | Off by default. If enabled, users with old passwords must change them immediately, and service accounts with passwords may expire. | `cis_password_aging_existing_users` |
 | **System accounts set to nologin and locked** | Service accounts that need a shell (`su - postgres`, application accounts) stop working. | `cis_system_accounts_shell_exceptions` |
 | **su restricted to an empty group** | Nobody except root can use `su` until you add members. sudo is not affected. | `cis_restrict_su`, `cis_su_group_members` |
-| **cron.allow / at.allow** | Only listed users (default: root) can create cron or at jobs. | `cis_cron_allow_users`, `cis_at_allow_users` |
+| **cron.allow / at.allow** | Only listed users (default: root) can create cron or at jobs. `cron.deny` and `at.deny` are deleted. | `cis_cron_allow_users`, `cis_at_allow_users` |
 | **Shell timeout (TMOUT=900, read-only)** | Idle shells are logged out after 15 minutes, including tmux/screen panes. | `cis_shell_timeout`, `cis_shell_tmout` |
 | **umask 027** | New files are not world-readable. Can break shared directories and some deployments. | `cis_default_umask` |
 | **noexec on /tmp, /var/tmp, /dev/shm** | Breaks installers and applications that execute from temp directories. Filesystems are remounted immediately by default. | `cis_partitions`, `cis_partition_remount` |
@@ -373,6 +373,7 @@ Review these before the first run. Each one has a toggle in
 | **auditd (L2)** `admin_space_left_action = single`, `disk_full_action = single` | When the audit partition fills, **the host drops to single-user mode**. `keep_logs` never deletes logs. Size and monitor `/var/log/audit`. | `cis_auditd_*` |
 | **Immutable audit rules (L2)** | Audit rule changes need a reboot. | `cis_auditd_immutable` |
 | **AIDE database build** | Heavy disk I/O for several minutes on the first run. | `cis_aide` |
+| **No weak dependencies in dnf (L2, RHEL 8 and 10)** | Packages that are only recommended are no longer installed automatically. | `cis_dnf_disable_weak_deps` |
 | **GDM removed (L2 Server)** | Removes the graphical login. | `cis_remove_gdm`, `cis_remove_xorg` |
 | **Updates** | Off by default. If enabled, upgrades all packages. | `cis_apply_updates` |
 
@@ -389,6 +390,7 @@ These are reported as findings or left to you:
   /var/log/audit and /home (1.1.2.x). Plan these in your kickstart or image.
 - **Bootloader password** (1.4.1) unless you supply `cis_grub_password_hash`
   (generate it with `grub2-mkpasswd-pbkdf2` and store it in Ansible Vault).
+- **SSH access lists** (5.1.7) unless you set `cis_ssh_allow_*` or `cis_ssh_deny_*`.
 - **Version-dependent skips** (reported as findings): `NO-SSHETM` when
   crypto-policies doesn't support `etm@SSH`, and password history when pam
   doesn't read `pwhistory.conf` (older EL8 pam). Update the packages and run
@@ -419,7 +421,8 @@ There is **no automatic rollback**. Use VM snapshots or backups. Most changes
 are in clearly named files you can remove:
 
 - `/etc/ssh/sshd_config.d/00-cis-hardening.conf` (previous version kept as a
-  timestamped backup)
+  timestamped backup). The role also sets `GSSAPIAuthentication` in
+  `50-redhat.conf`, and on RHEL 8 repeats the settings in `sshd_config`
 - `/etc/sudoers.d/00-cis-hardening`
 - `/etc/modprobe.d/cis-*.conf`
 - `/etc/sysctl.d/60-cis-*.conf`
@@ -629,8 +632,7 @@ before/after comparison for a fleet.
     ├── vars/main.yml              # profile helpers, EL8/9/10 matrix, crypto modules
     ├── handlers/main.yml
     ├── templates/                 # sshd drop-in, audit rules, dconf, goss/section<N> checks
-    ├── molecule/default/          # container test: converge, idempotence, goss audit
-    ├── molecule/kvm/              # VM test: also reboots and scores with OpenSCAP
+    ├── molecule/default/          # KVM VM test: converge, reboot, idempotence, goss audit, OpenSCAP score
     └── tasks/
         ├── main.yml
         ├── prelim.yml             # OS/version checks, safety gate, lockout protection, host probes

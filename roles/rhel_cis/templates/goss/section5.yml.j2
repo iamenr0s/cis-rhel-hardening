@@ -84,7 +84,7 @@ file:
   /etc/profile.d/50-cis-tmout.sh:
     title: 'CIS 5.4.3.2 - shell timeout'
     exists: true
-    contents: ['/TMOUT={{ cis_shell_tmout }}$/', '/readonly TMOUT/', '/export TMOUT/']
+    contents: ['/^[[:space:]]*typeset -xr TMOUT={{ cis_shell_tmout }}$/']
 {% endif %}
 {% if cis_default_umask | bool %}
   /etc/profile.d/50-cis-umask.sh:

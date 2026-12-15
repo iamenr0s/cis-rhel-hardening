@@ -1,19 +1,5 @@
 ---
 # Shared by converge.yml and verify.yml, so the audit checks what was applied.
+# The VM has its own kernel, so every control runs.
 cis_accept_risk: true
 cis_level: 2
-
-# A container shares the host's kernel, so these controls cannot be tested here.
-cis_selinux: false
-cis_auditd: false
-cis_aslr: false
-cis_ptrace_scope: false
-cis_core_dumps_restricted: false
-cis_disable_fs_modules_l1: false
-cis_disable_fs_modules_l2: false
-cis_disable_usb_storage: false
-cis_disable_net_modules: false
-cis_disable_extra_modules: false
-cis_dmesg_restrict: false
-cis_partition_mount_options: false
-cis_dev_shm_fstab_entry: false

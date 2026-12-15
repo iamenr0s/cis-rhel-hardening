@@ -14,21 +14,22 @@
         state: present
       register: _cis_firewalld_installed
 
-    - name: 4.1.2 | Ensure iptables-services are not enabled alongside firewalld
+    # Installing firewalld can add nftables, so _cis_unit_files is out of date here.
+    - name: 4.1.2 | Look for other firewall services
+      ansible.builtin.command: systemctl list-unit-files --no-legend iptables.service ip6tables.service nftables.service  # noqa command-instead-of-module
+      register: _cis_other_firewalls
+      changed_when: false
+      failed_when: false  # some versions return an error when there are none
+      check_mode: false
+
+    - name: 4.1.2 | Ensure iptables and nftables services are masked alongside firewalld
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         state: stopped
         enabled: false
         masked: true
-      loop: [iptables.service, ip6tables.service]
-      when: item in _cis_unit_files
-
-    - name: 4.1.2 | Ensure nftables.service is not enabled alongside firewalld
-      ansible.builtin.systemd_service:
-        name: nftables.service
-        state: stopped
-        enabled: false
-      when: "'nftables.service' in _cis_unit_files"
+      loop: [iptables.service, ip6tables.service, nftables.service]
+      when: item in _cis_other_firewalls.stdout.split()
 
     - name: 4.2.x | Check whether firewalld is running
       ansible.builtin.command: systemctl is-active firewalld  # noqa command-instead-of-module - read-only check

@@ -20,8 +20,8 @@ permissions:
 jobs:
   rhel_cis:
     name: rhel_cis on ${{ matrix.distro }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +40,13 @@ jobs:
             python: "3.14"
             collections: requirements.yml
     steps:
+      - name: Check the runner has KVM
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This runner has no /dev/kvm. The tests need an x86_64 runner with nested virtualization."
+            exit 1
+          fi
+
       - name: Check out the code
         uses: actions/checkout@v7
 
@@ -54,8 +61,32 @@ jobs:
       - name: Install the collections
         run: ansible-galaxy collection install -r ${{ matrix.collections }}
 
+      - name: Install libvirt
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            dnsmasq-base iptables libvirt-clients libvirt-daemon-system \
+            qemu-system-x86 qemu-utils virtinst xorriso
+          sudo usermod --append --groups libvirt "$USER"
+          sudo virsh net-info default | grep -q 'Active: *yes' || sudo virsh net-start default
+          sudo virsh pool-info default > /dev/null 2>&1 \
+            || sudo virsh pool-create-as default dir --target /var/lib/libvirt/images
+          # Docker drops forwarded traffic, which would cut the VM off from the internet.
+          sudo iptables --policy FORWARD ACCEPT
+
+      # "sg" applies the new group without logging in again. It drops
+      # LD_LIBRARY_PATH, which the Python from setup-python can need.
       - name: Run Molecule
+        id: molecule
         working-directory: roles/rhel_cis
-        run: molecule test
+        run: sg libvirt -c "env LD_LIBRARY_PATH='$LD_LIBRARY_PATH' molecule test"
+        env:
+          MOLECULE_DISTRO: ${{ matrix.distro }}
+
+      # Molecule already does this, unless the job is cancelled or times out.
+      - name: Remove the VM
+        if: always() && steps.molecule.outcome != 'skipped'
+        working-directory: roles/rhel_cis
+        run: sg libvirt -c "env LD_LIBRARY_PATH='$LD_LIBRARY_PATH' molecule destroy"
         env:
           MOLECULE_DISTRO: ${{ matrix.distro }}

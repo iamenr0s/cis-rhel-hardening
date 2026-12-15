@@ -56,6 +56,18 @@
 -w /etc/sysconfig/network-scripts -p wa -k system-locale
 {% endif %}
 -w /etc/NetworkManager -p wa -k system-locale
+{% if cis_os.audit_watch_by_syscall | bool %}
+{# The form OpenSCAP looks for, next to the wider rules above. #}
+{%   for a in archs %}
+{%     for path in ['/etc/NetworkManager'] + (['/etc/sysconfig/network-scripts'] if cis_os.network_scripts | bool else []) %}
+-a always,exit -F arch={{ a }} -F path={{ path }} -F perm=wa -k system-locale
+{%     endfor %}
+{%     if not cis_os.network_scripts | bool %}
+-a always,exit -F arch={{ a }} -F dir=/etc/NetworkManager/system-connections/ -F perm=wa -k system-locale
+-a always,exit -F arch={{ a }} -S sethostname,setdomainname -F auid>={{ uidmin }} -F auid!=unset -k system-locale
+{%     endif %}
+{%   endfor %}
+{% endif %}
 
 ## 6.3.3.6 Use of privileged commands
 {% for cmd in _cis_priv_cmds.stdout_lines | default([]) %}
@@ -99,6 +111,11 @@
 ## 6.3.3.12 Login and logout events
 {{ watch('/var/log/lastlog', 'logins') | trim }}
 -w /var/run/faillock -p wa -k logins
+{% if cis_os.audit_watch_by_syscall | bool %}
+{%   for a in archs %}
+-a always,exit -F arch={{ a }} -F path=/var/run/faillock -F perm=wa -k logins
+{%   endfor %}
+{% endif %}
 
 ## 6.3.3.13 File deletion events
 {% for a in archs %}

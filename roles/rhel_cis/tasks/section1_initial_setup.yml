@@ -127,6 +127,16 @@
     mode: "0644"
   when: cis_dnf_repo_gpgcheck | bool
 
+- name: 1.2.1.x | Ensure dnf does not install weak dependencies
+  community.general.ini_file:
+    path: /etc/dnf/dnf.conf
+    section: main
+    option: install_weak_deps
+    value: "0"
+    no_extra_spaces: true
+    mode: "0644"
+  when: cis_dnf_disable_weak_deps | bool
+
 - name: 1.2.2.1 | Ensure updates are installed
   ansible.builtin.dnf:
     name: "*"
@@ -324,6 +334,7 @@
         mode: "0644"
       loop: "{{ _cis_crypto_subpolicies }}"
       when: item in cis_crypto_pmod_content
+      register: _cis_crypto_modules
 
     - name: 1.6.x | Read the current crypto policy
       ansible.builtin.command: update-crypto-policies --show
@@ -331,11 +342,11 @@
       changed_when: false
       check_mode: false
 
-    - name: 1.6.x | Set the crypto policy
+    - name: 1.6.x | Set the crypto policy  # noqa no-handler
       ansible.builtin.command: update-crypto-policies --set {{ _cis_crypto_wanted | quote }}
       vars:
         _cis_crypto_wanted: "{{ ([cis_crypto_policy_base] + _cis_crypto_subpolicies) | join(':') }}"
-      when: _cis_crypto_current.stdout | trim != _cis_crypto_wanted
+      when: _cis_crypto_current.stdout | trim != _cis_crypto_wanted or _cis_crypto_modules is changed
       changed_when: true
       notify:
         - Restart sshd

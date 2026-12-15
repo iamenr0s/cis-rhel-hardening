@@ -1,25 +1,27 @@
 ---
-# Runs the role in a systemd container. Pick the OS with MOLECULE_DISTRO:
+# Runs the role on a disposable KVM virtual machine, locally and in CI. Pick the
+# OS with MOLECULE_DISTRO:
 #   MOLECULE_DISTRO=almalinux10 molecule test
-# Run it as a normal user (rootless Podman): the container is privileged.
 ansible:
   executor:
     args:
       ansible_playbook:
         - --inventory=${MOLECULE_SCENARIO_DIRECTORY}/inventory/
+        - --inventory=${MOLECULE_EPHEMERAL_DIRECTORY}/inventory/
   cfg:
     defaults:
       roles_path: ${MOLECULE_PROJECT_DIRECTORY}/..
+      host_key_checking: false
 
 scenario:
   test_sequence:
     - dependency
-    - destroy
     - syntax
-    - create
+    - create  # checks KVM and removes a VM left by an earlier run
     - prepare
     - check  # dry run on a host that is not hardened yet
     - converge
+    - side_effect  # reboot, so new audit rules, kernel settings and modules take effect
     - idempotence
     - verify
     - destroy

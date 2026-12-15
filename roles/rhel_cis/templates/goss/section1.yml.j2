@@ -26,11 +26,13 @@ package:
 {% endif %}
 
 file:
-{% if cis_dnf_gpgcheck | bool %}
+{% set dnf_settings = (['/^gpgcheck=(1|true|yes)[[:space:]]*$/'] if cis_dnf_gpgcheck | bool else [])
+                      + (['/^install_weak_deps=0$/'] if cis_dnf_disable_weak_deps | bool else []) %}
+{% if dnf_settings | length > 0 %}
   /etc/dnf/dnf.conf:
-    title: 'CIS 1.2.1.2 - gpgcheck is globally activated'
+    title: 'CIS 1.2.1.x - dnf gpgcheck and weak dependency settings'
     exists: true
-    contents: ['/^gpgcheck=(1|true|yes)[[:space:]]*$/']
+    contents: {{ dnf_settings | to_json }}
 {% endif %}
 {% for path in ['/boot/grub2/grub.cfg', '/boot/grub2/grubenv'] if cis_grub_config_permissions | bool and path in _cis_audit_exists %}
   {{ path }}:

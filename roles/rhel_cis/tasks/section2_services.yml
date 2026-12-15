@@ -160,23 +160,7 @@
         group: root
         mode: "0640"
 
-    - name: 2.4.1.8 / 2.4.2.1 | Check deny files
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop: [/etc/cron.deny, /etc/at.deny]
-      register: _cis_deny_files
-
-    - name: 2.4.1.8 / 2.4.2.1 | Ensure deny files are restricted when present
-      ansible.builtin.file:
-        path: "{{ item.item }}"
-        owner: root
-        group: root
-        mode: "0640"
-      loop: "{{ _cis_deny_files.results }}"
-      loop_control:
-        label: "{{ item.item }}"
-      when: item.stat.exists
-
+    # Also without the at package, so at is already restricted if it is installed later.
     - name: 2.4.2.1 | Ensure at is restricted to authorized users (at.allow)
       ansible.builtin.copy:
         dest: /etc/at.allow
@@ -184,4 +168,10 @@
         owner: root
         group: root
         mode: "0640"
-      when: "'at' in ansible_facts.packages"
+
+    # cron and at ignore the deny files once the allow files above exist.
+    - name: 2.4.1.8 / 2.4.2.1 | Ensure the deny files do not exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/etc/cron.deny, /etc/at.deny]
