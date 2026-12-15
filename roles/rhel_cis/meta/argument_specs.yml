@@ -549,7 +549,7 @@ argument_specs:
         description: Fix owner and permissions of home directories (7.2.8).
         type: bool
       cis_dot_files:
-        description: Restrict dot files in home directories (7.2.9).
+        description: Make dot files in home directories and /etc/skel mode 0740 or stricter (7.2.9).
         type: bool
       cis_report_checks:
         description: Run the checks that only report, such as world-writable files and duplicate IDs.

@@ -18,6 +18,15 @@ command:
     exit-status: 0
     stdout: ['!/./']
 {% endif %}
+{% if cis_dot_files | bool %}
+  dot-files:
+    title: 'CIS 7.2.9 - dot files of interactive users and /etc/skel are mode 0740 or stricter'
+    exec: >-
+      awk -F: '$7 ~ /sh$/ && $7 !~ /nologin$/ && $6 != "/" {print $6}' /etc/passwd | sort -u
+      | xargs -r -I{} find {} /etc/skel -maxdepth 1 -type f -name '.*' -perm /0037 2>/dev/null | head -n 5
+    exit-status: 0
+    stdout: ['!/./']
+{% endif %}
 {% if cis_lock_empty_password_accounts | bool %}
   no-empty-passwords:
     title: 'CIS 7.2.2 - no empty password fields'

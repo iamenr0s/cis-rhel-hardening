@@ -366,7 +366,7 @@
     create: true
     owner: root
     group: root
-    mode: "0644"
+    mode: "0640"  # 7.2.9 wants dot files 0740 or stricter
   loop: [/root/.bash_profile, /root/.bashrc]
   when: cis_root_umask | bool
 
@@ -446,6 +446,7 @@
     - name: 5.4.3.3 | Replace weaker umask values in system shell files
       ansible.builtin.replace:
         path: "{{ item }}"
-        regexp: '^(\s*umask\s+)0?[0-7]{3}\s*$'
+        # also "[ ... ] && umask 022", the form newer setup packages use
+        regexp: '^([^#\n]*\bumask\s+)0?[0-7]{3}\s*$'
         replace: '\g<1>{{ cis_umask_value }}'
       loop: [/etc/bashrc, /etc/profile]
