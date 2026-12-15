@@ -124,6 +124,8 @@ cis_dnf_gpgcheck: "{{ cis_l1 }}"
 # repo_gpgcheck (metadata signing) breaks many third-party, mirror and
 # Satellite/content-view repos that do not sign metadata. Off by default.
 cis_dnf_repo_gpgcheck: false
+# Do not install packages that are only recommended (L2, RHEL 8 and 10 only).
+cis_dnf_disable_weak_deps: "{{ (cis_l2 | bool) and (cis_os.dnf_weak_deps_control | default(false)) }}"
 # 1.2.2.1  Install all updates. Disruptive: changes package versions.
 cis_apply_updates: false
 
@@ -169,6 +171,9 @@ cis_crypto_subpolicies:
   - NO-SSHCBC        # 1.6.4
   - NO-SSHCHACHA20   # 1.6.5  (Terrapin mitigation)
   - NO-SSHETM        # 1.6.6  (Terrapin mitigation)
+  - NO-SSHWEAKCIPHERS
+  - NO-SSHWEAKMACS   # MD5 and UMAC; on RHEL 10 also HMAC-SHA1
+  - NO-RPMSHA1       # skipped where crypto-policies does not cover rpm (EL8)
 
 # 1.7.x  Warning banners
 cis_banners: "{{ cis_l1 }}"

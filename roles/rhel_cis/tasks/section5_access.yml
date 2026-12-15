@@ -50,7 +50,7 @@
       ansible.builtin.file:
         path: "{{ item.path }}"
         owner: root
-        mode: "u-x,g-wx,o-rwx"
+        mode: "u-x,go-rwx"
       loop: "{{ _cis_ssh_hostkeys.files | rejectattr('path', 'search', '\\.pub$') | list }}"
       loop_control:
         label: "{{ item.path }}"
@@ -115,6 +115,20 @@
         - name: 5.1.x | Stop - sshd rejected the configuration
           ansible.builtin.fail:
             msg: "sshd -t rejected the new configuration; the previous file was restored and sshd was NOT restarted."
+
+    # sshd uses the drop-in above, whatever these files say. Scanners read them all.
+    - name: 5.1.x | Repeat the settings in the files that came with sshd
+      ansible.builtin.lineinfile:
+        path: "{{ '/etc/ssh/sshd_config' if cis_os.sshd_main_config | default(false) else '/etc/ssh/sshd_config.d/50-redhat.conf' }}"
+        regexp: "^(?i:{{ item.split() | first }})\\s"
+        line: "{{ item }}"
+        firstmatch: true  # settings in a Match block come after the global ones
+        insertafter: '^Include /etc/ssh/sshd_config\.d/'
+        validate: /usr/sbin/sshd -t -f %s
+      loop: "{{ cis_sshd_packaged_settings }}"
+      when: >-
+        cis_os.sshd_main_config | default(false)
+        or '/etc/ssh/sshd_config.d/50-redhat.conf' in (_cis_sshd_dropins.files | map(attribute='path'))
 
     - name: 5.1.7 | Report missing SSH access restrictions
       ansible.builtin.set_fact:
@@ -415,9 +429,7 @@
     content: |
       # Managed by Ansible (rhel_cis) - CIS 5.4.3.2
       if ! readonly -p 2>/dev/null | grep -q ' TMOUT='; then
-        TMOUT={{ cis_shell_tmout }}
-        readonly TMOUT
-        export TMOUT
+        typeset -xr TMOUT={{ cis_shell_tmout }}
       fi
     owner: root
     group: root

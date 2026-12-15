@@ -1,15 +1,149 @@
 ---
-- name: Create
+- name: Check the host can run KVM virtual machines
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Start a systemd container
-      containers.podman.podman_container:
-        name: rhel-cis-molecule
-        hostname: rhel-cis-molecule
-        image: "docker.io/iamenr0s/docker-{{ lookup('env', 'MOLECULE_DISTRO') | default('almalinux9', true) }}-ansible:latest"
-        command: /usr/sbin/init
-        systemd: always
-        privileged: true   # writable /proc/sys and nftables, in its own network namespace
-        state: started
+    - name: Look for KVM
+      ansible.builtin.stat:
+        path: /dev/kvm
+      register: _vm_kvm
+
+    - name: Stop when KVM is not available
+      ansible.builtin.assert:
+        that: _vm_kvm.stat.exists
+        fail_msg: >-
+          /dev/kvm is missing, so this host cannot run the tests. Turn on virtualization in the
+          firmware or, in a VM or CI runner, use one that supports nested virtualization.
+        quiet: true
+
+    - name: Ask libvirt whether it can use KVM
+      ansible.builtin.command: virsh --connect qemu:///system domcapabilities --virttype kvm
+      register: _vm_libvirt
+      changed_when: false
+      failed_when: false
+
+    - name: Stop when libvirt cannot use KVM
+      ansible.builtin.assert:
+        that: _vm_libvirt.rc == 0
+        fail_msg: >-
+          libvirt cannot use KVM. Install virt-install and libvirt, start libvirt and add your user
+          to the libvirt group. Error: {{ _vm_libvirt.stderr | default(_vm_libvirt.msg, true) }}
+        quiet: true
+
+- name: Remove a VM left by an earlier run
+  ansible.builtin.import_playbook: destroy.yml
+
+- name: Create
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    _vm_distro: "{{ lookup('env', 'MOLECULE_DISTRO') | default('almalinux9', true) }}"
+    _vm_name: "rhel-cis-{{ _vm_distro }}"
+    _vm_major: "{{ _vm_distro | regex_replace('^almalinux', '') }}"
+    _vm_image: "AlmaLinux-{{ _vm_major }}-GenericCloud-latest.x86_64.qcow2"
+    _vm_image_url: "https://repo.almalinux.org/almalinux/{{ _vm_major }}/cloud/x86_64/images"
+    _vm_cache: "{{ lookup('env', 'HOME') }}/.cache/rhel-cis-molecule"
+    _vm_dir: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
+  environment:
+    LIBVIRT_DEFAULT_URI: qemu:///system
+  tasks:
+    - name: Create the working directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop: ["{{ _vm_cache }}", "{{ _vm_dir }}/inventory", "{{ _vm_dir }}/seed"]
+
+    - name: Download the cloud image
+      ansible.builtin.get_url:
+        url: "{{ _vm_image_url }}/{{ _vm_image }}"
+        dest: "{{ _vm_cache }}/{{ _vm_image }}"
+        checksum: "sha256:{{ _vm_image_url }}/CHECKSUM"
+        mode: "0600"
+        timeout: 60
+      register: _vm_download
+      until: _vm_download is succeeded
+      retries: 3
+
+    - name: Create an SSH key for this VM
+      ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C molecule -f {{ _vm_dir }}/id_ed25519
+      args:
+        creates: "{{ _vm_dir }}/id_ed25519"
+
+    - name: Write the cloud-init data
+      ansible.builtin.copy:
+        dest: "{{ _vm_dir }}/seed/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: "0600"
+      loop:
+        - name: meta-data
+          content: |
+            instance-id: {{ _vm_name }}
+            local-hostname: {{ _vm_name }}
+        - name: user-data
+          content: |
+            #cloud-config
+            users:
+              - name: ansible
+                sudo: "ALL=(ALL) NOPASSWD: ALL"
+                ssh_authorized_keys:
+                  - {{ lookup('ansible.builtin.file', _vm_dir ~ '/id_ed25519.pub') }}
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Build the cloud-init disk
+      ansible.builtin.command: >-
+        xorriso -as mkisofs -quiet -volid cidata -joliet -rock -output {{ _vm_dir }}/seed.iso {{ _vm_dir }}/seed
+      changed_when: true
+
+    # libvirt copies the files into its storage pool, so it needs no access to $HOME.
+    - name: Copy the disks into the libvirt storage pool
+      ansible.builtin.command: "virsh {{ item }}"
+      loop:
+        - vol-create-as default {{ _vm_name }}.qcow2 1M --format qcow2
+        - vol-upload {{ _vm_name }}.qcow2 {{ _vm_cache }}/{{ _vm_image }} --pool default
+        - vol-create-as default {{ _vm_name }}-seed.iso 1M --format raw
+        - vol-upload {{ _vm_name }}-seed.iso {{ _vm_dir }}/seed.iso --pool default
+      changed_when: true
+
+    - name: Start the VM
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3  # virt-install needs the system Python, not the one in a venv
+          - /usr/bin/virt-install
+          - --name={{ _vm_name }}
+          - --virt-type=kvm
+          - --cpu=host-passthrough  # EL10 needs x86-64-v3
+          - --vcpus=2
+          - --memory=2048
+          - --import
+          - --disk=vol=default/{{ _vm_name }}.qcow2,bus=virtio
+          - --disk=vol=default/{{ _vm_name }}-seed.iso,device=cdrom
+          - --network=network=default,model=virtio
+          - --osinfo=detect=on,require=off
+          - --graphics=none
+          - --noautoconsole
+      changed_when: true
+
+    - name: Wait for the VM's address
+      ansible.builtin.command: virsh domifaddr {{ _vm_name }}
+      register: _vm_address
+      changed_when: false
+      until: _vm_address.stdout is search('ipv4')
+      retries: 60
+      delay: 3
+
+    - name: Write the inventory
+      ansible.builtin.copy:
+        dest: "{{ _vm_dir }}/inventory/hosts.yml"
+        mode: "0600"
+        content: |
+          all:
+            hosts:
+              {{ _vm_name }}:
+                ansible_host: {{ _vm_address.stdout | regex_search('ipv4\s+([\d.]+)', '\1') | first }}
+                ansible_user: ansible
+                ansible_ssh_private_key_file: {{ _vm_dir }}/id_ed25519
+                ansible_ssh_common_args: -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes

@@ -124,6 +124,8 @@
     if [ "$(uname -m)" != "x86_64" ]; then echo "ia32=no"
     elif [ -r "$f" ]; then grep -q '^CONFIG_IA32_EMULATION=y' "$f" && echo "ia32=yes" || echo "ia32=no"
     else echo "ia32=yes"; fi
+    # 4. crypto-policies covers rpm signatures (needed for NO-RPMSHA1)
+    if [ -e /etc/crypto-policies/back-ends/rpm-sequoia.config ]; then echo "rpm_policy=yes"; else echo "rpm_policy=no"; fi
   args:
     executable: /bin/bash
   register: _cis_probe
@@ -137,8 +139,9 @@
 - name: prelim | Work out the crypto sub-policies this host supports
   ansible.builtin.set_fact:
     _cis_crypto_subpolicies: >-
-      {{ cis_crypto_subpolicies | reject('equalto', 'NO-SSHETM') | list
-         if _cis_cap.etm != 'yes' else cis_crypto_subpolicies }}
+      {{ cis_crypto_subpolicies
+         | reject('in', (['NO-SSHETM'] if _cis_cap.etm != 'yes' else [])
+                        + (['NO-RPMSHA1'] if _cis_cap.rpm_policy != 'yes' else [])) | list }}
     _cis_findings: >-
       {{ _cis_findings + (['1.6.6 crypto-policies on this host does not support etm@SSH; NO-SSHETM skipped (update crypto-policies)']
                           if (_cis_cap.etm != 'yes' and 'NO-SSHETM' in cis_crypto_subpolicies) else []) }}

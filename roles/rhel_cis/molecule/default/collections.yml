@@ -1,6 +1,0 @@
----
-# Only what the test itself needs. Install the role's own collections first,
-# from requirements.yml or, for EL8, requirements-el8.yml.
-collections:
-  - name: containers.podman
-    version: ">=1.10.0"

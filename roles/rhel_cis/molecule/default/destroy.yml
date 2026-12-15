@@ -3,8 +3,27 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  vars:
+    _vm_name: "rhel-cis-{{ lookup('env', 'MOLECULE_DISTRO') | default('almalinux9', true) }}"
   tasks:
-    - name: Remove the container
-      containers.podman.podman_container:
-        name: rhel-cis-molecule
+    # Each part on its own, so a create that stopped halfway is cleaned up too.
+    - name: Remove the VM and its disks
+      ansible.builtin.command: "virsh --connect qemu:///system {{ item }}"
+      environment:
+        LC_ALL: C
+      loop:
+        - destroy {{ _vm_name }}
+        - undefine {{ _vm_name }}
+        - vol-delete {{ _vm_name }}.qcow2 --pool default
+        - vol-delete {{ _vm_name }}-seed.iso --pool default
+      register: _vm_removed
+      changed_when: _vm_removed.rc == 0
+      failed_when:
+        - _vm_removed.rc != 0
+        - _vm_removed.stderr is not search('failed to get (domain|vol)|domain is not running')
+
+    - name: Remove the inventory, SSH key and cloud-init data
+      ansible.builtin.file:
+        path: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/{{ item }}"
         state: absent
+      loop: [inventory, seed, seed.iso, id_ed25519, id_ed25519.pub]

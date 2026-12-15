@@ -11,3 +11,37 @@
     cis_audit_report_dir: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
   roles:
     - role: rhel_cis
+
+# Reaching this point already proves that SSH, sudo and rebooting still work.
+- name: Check the hardened system still works
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Check the main services are running
+      ansible.builtin.command: systemctl is-active {{ item }}  # noqa command-instead-of-module - read-only check
+      loop: [sshd, firewalld, chronyd, crond, rsyslog, auditd]
+      changed_when: false
+
+    - name: List failed units
+      ansible.builtin.command: systemctl list-units --failed --no-legend --plain  # noqa command-instead-of-module - read-only check
+      register: _vm_failed_units
+      changed_when: false
+      failed_when: _vm_failed_units.rc != 0 or _vm_failed_units.stdout | length > 0
+
+    - name: Check DNS, HTTPS and package signatures
+      ansible.builtin.dnf:
+        name: tree
+        state: present
+      changed_when: false
+
+# Reports the OpenSCAP score and failed rules; it does not fail on the score.
+- name: Score the VM with OpenSCAP
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    cis_scan_report_dir: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/scan"
+    cis_scan_show_failed: 1000  # all of them: Molecule deletes the saved report
+  roles:
+    - role: cis_scan

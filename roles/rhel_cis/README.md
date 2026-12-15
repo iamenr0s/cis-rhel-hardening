@@ -37,26 +37,26 @@ Tags: `rhel_cis_section1` to `rhel_cis_section7` select one benchmark section; `
 
 ## Testing
 
-[Molecule](molecule/default) does a dry run in a rootless Podman container, applies
-Level 2, runs it again to prove nothing changes, then requires every goss check to pass.
+[Molecule](molecule/default) boots the AlmaLinux cloud image in a KVM virtual machine,
+set up with cloud-init, then:
+
+1. does a dry run, applies every Level 2 control and reboots
+2. runs the role again to prove nothing changes
+3. requires every goss check to pass
+4. checks that services, DNS, HTTPS and package installs still work
+5. prints the OpenSCAP score and the failed rules (a low score does not fail the test)
+6. deletes the VM, also when a step failed
+
+It needs an x86_64 host with KVM, `libvirt` with its `default` network and storage pool,
+`virt-install`, `xorriso`, membership of the `libvirt` group and 2 GB of memory per VM.
+CI runs the same command on GitHub's runners.
 
 ```bash
 pip install -r ../../requirements-molecule.txt    # plus the role's collections
 MOLECULE_DISTRO=almalinux10 molecule test         # or almalinux9 (default), almalinux8
 ```
 
-EL8 needs `ansible-core` 2.16. Controls that need their own kernel are switched off
-in [`group_vars/all.yml`](molecule/default/inventory/group_vars/all.yml) and are not
-tested: SELinux, auditd, kernel modules, kernel-wide sysctls and mount options.
-
-The [`kvm`](molecule/kvm) scenario covers those too. It applies every Level 2 control
-to a real VM, reboots it, checks that a second run changes nothing, requires every goss
-check to pass and prints the OpenSCAP score. It needs Vagrant with `vagrant-libvirt`
-and about 2 GB of memory per VM, and is not run in CI:
-
-```bash
-MOLECULE_DISTRO=almalinux10 molecule test -s kvm  # add --parallel to overlap runs
-```
+EL8 needs `ansible-core` 2.16. Images are kept in `~/.cache/rhel-cis-molecule`.
 
 ## License
 

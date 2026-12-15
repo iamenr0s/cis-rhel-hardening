@@ -1,5 +1,0 @@
----
-# Shared by converge.yml and verify.yml, so the audit checks what was applied.
-# A VM has its own kernel, so every control runs, unlike in the container scenario.
-cis_accept_risk: true
-cis_level: 2

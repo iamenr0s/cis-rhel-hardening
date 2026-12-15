@@ -46,6 +46,8 @@ cis_os_matrix:
     network_scripts: true
     extra_modules: [atm, can, firewire-core]   # Level 1 in the RHEL 8 and 10 benchmarks only
     dmesg_restrict: true
+    dnf_weak_deps_control: true
+    sshd_main_config: true        # the benchmark reads only sshd_config, not its drop-ins
     audit_watch_by_syscall: false # audit file watches as "-w", not "-a ... -F path="
     audit_exec_arch: false        # audit rules for programs name the architecture
   "9":
@@ -66,6 +68,8 @@ cis_os_matrix:
     network_scripts: false        # /etc/sysconfig/network-scripts is gone in EL10
     extra_modules: [atm, can, firewire-core]
     dmesg_restrict: true
+    dnf_weak_deps_control: true
+    ssh_weak_lists_el10: true     # weak SSH lists add HMAC-SHA1 and leave ChaCha20 to NO-SSHCHACHA20
     audit_rules_package: true     # auditctl, augenrules and rules.d moved to audit-rules
     autrace: false                # removed in audit 4
     audit_watch_by_syscall: true
@@ -82,8 +86,9 @@ cis_crypto_pmod_content:
     sign = -*-SHA1
     {{ 'sha1_in_certs = 0' if (cis_os.sha1_in_certs | default(true) | bool) else '' }}
   NO-WEAKMAC: |
-    # CIS 1.6.3 - disable MACs shorter than 128 bits
+    # CIS 1.6.3 - disable weak MACs (64-bit and 128-bit tags)
     mac = -*-64*
+    mac = -*-128*
   NO-SSHCBC: |
     # CIS 1.6.4 - disable CBC ciphers for SSH
     cipher@SSH = -*-CBC
@@ -93,6 +98,27 @@ cis_crypto_pmod_content:
   NO-SSHETM: |
     # CIS 1.6.6 - disable Encrypt-then-MAC for SSH
     etm@SSH = DISABLE_ETM
+  # OpenSCAP compares the next three line by line, so keep them as they are.
+  NO-SSHWEAKCIPHERS: |
+    # CIS - disable weak ciphers for SSH
+    cipher@SSH = -3DES-CBC -AES-128-CBC -AES-192-CBC -AES-256-CBC{{ '' if cis_os.ssh_weak_lists_el10 | default(false) else ' -CHACHA20-POLY1305' }}
+  NO-SSHWEAKMACS: |
+    # CIS - disable weak MACs for SSH
+    mac@SSH = -HMAC-MD5* -UMAC-64* -UMAC-128*{{ ' -HMAC-SHA1*' if cis_os.ssh_weak_lists_el10 | default(false) else '' }}
+  NO-RPMSHA1: |
+    # CIS - disable SHA-1 for rpm signatures
+    hash@rpm = -SHA1
+
+# SSH settings to repeat in the files that came with sshd. Allow/Deny lists add
+# up across files and crypto settings are optional, so both stay in the drop-in.
+# Both values of the L2 switches are written, so turning one off works.
+cis_sshd_packaged_settings: >-
+  {{ ['GSSAPIAuthentication ' ~ ('no' if cis_ssh_disable_gssapi | bool else 'yes')]
+     + ((['DisableForwarding ' ~ ('yes' if cis_ssh_disable_forwarding | bool else 'no')]
+         + (lookup('ansible.builtin.template', 'sshd-cis.conf.j2').splitlines()
+            | select('match', '[A-Z]')
+            | reject('match', '(Allow|Deny|DisableForwarding|GSSAPI|Ciphers|MACs|KexAlgorithms)')))
+        if cis_os.sshd_main_config | default(false) else []) }}
 
 # Section 7.1 file permissions
 cis_system_files:
