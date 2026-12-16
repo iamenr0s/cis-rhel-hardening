@@ -20,8 +20,20 @@
   tasks:
     - name: Check the main services are running
       ansible.builtin.command: systemctl is-active {{ item }}  # noqa command-instead-of-module - read-only check
-      loop: [sshd, firewalld, chronyd, crond, rsyslog, auditd]
+      loop: [sshd, firewalld, chronyd, crond, auditd]
       changed_when: false
+
+    - name: Write a test log message
+      ansible.builtin.command: logger cis-upload-test
+      changed_when: false
+
+    - name: Check the log server receives it
+      ansible.builtin.command: journalctl --directory=/var/log/journal/remote --grep=cis-upload-test --quiet
+      register: _vm_uploaded
+      changed_when: false
+      until: _vm_uploaded.stdout | length > 0
+      retries: 12
+      delay: 5
 
     - name: List failed units
       ansible.builtin.command: systemctl list-units --failed --no-legend --plain  # noqa command-instead-of-module - read-only check

@@ -15,6 +15,7 @@
         - destroy {{ _vm_name }}
         - undefine {{ _vm_name }}
         - vol-delete {{ _vm_name }}.qcow2 --pool default
+        - vol-delete {{ _vm_name }}-data.qcow2 --pool default
         - vol-delete {{ _vm_name }}-seed.iso --pool default
       register: _vm_removed
       changed_when: _vm_removed.rc == 0

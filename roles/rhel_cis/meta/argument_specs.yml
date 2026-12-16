@@ -82,7 +82,9 @@ argument_specs:
         description: Disable the usb-storage module. USB disks stop working.
         type: bool
       cis_disable_overlay:
-        description: Disable the overlay module. Breaks podman, docker, containerd and Kubernetes.
+        description: >-
+          Disable the overlay module. Breaks podman, docker, containerd and Kubernetes.
+          On by default at Level 2 on RHEL 8 and 10.
         type: bool
       cis_partition_mount_options:
         description: Add the options in cis_partitions to existing fstab entries (1.1.2.x).
@@ -220,6 +222,9 @@ argument_specs:
         type: bool
       cis_mta_local_only:
         description: Make postfix listen on loopback only (2.1.21).
+        type: bool
+      cis_mta_install:
+        description: Install postfix so auditd can email its disk space warning (6.3.2.4).
         type: bool
       cis_remove_client_packages:
         description: Remove the packages in cis_client_packages (2.2.x).
@@ -391,6 +396,9 @@ argument_specs:
       cis_pam:
         description: Configure PAM through authselect (5.3.x). Wrong passwords then lock accounts.
         type: bool
+      cis_authselect_custom_profile:
+        description: Use a custom authselect profile whose files link to the profile in use (5.3.2.1).
+        type: bool
       cis_faillock_deny:
         description: Failed logins before an account is locked.
         type: int
@@ -475,8 +483,8 @@ argument_specs:
         description: Install AIDE and check file integrity daily (6.1.x). The first run builds a database and is
           slow.
         type: bool
-      cis_aide_check_oncalendar:
-        description: When the daily check runs, as a systemd OnCalendar value.
+      cis_aide_check_cron:
+        description: When the AIDE check runs, as the five time fields of a cron job.
         type: str
       cis_aide_init_timeout:
         description: Seconds allowed to build the AIDE database.
@@ -485,11 +493,19 @@ argument_specs:
         description: Configure system logging (6.2.x).
         type: bool
       cis_logging_system:
-        description: Logging system to use.
+        description: >-
+          Logging system to use. With journald, rsyslog is stopped and disabled. The default is
+          journald on RHEL 9 and 10, unless cis_rsyslog_remote_target is set, and rsyslog on RHEL 8.
         type: str
         choices:
           - rsyslog
           - journald
+      cis_journal_remote_install:
+        description: Install systemd-journal-remote (6.2.2.1.1). On by default on RHEL 9 and with cis_journal_upload_url.
+        type: bool
+      cis_journal_upload_url:
+        description: Log server to send the journal to, as a URL. Empty disables sending.
+        type: str
       cis_journald_storage:
         description: journald Storage value.
         type: str

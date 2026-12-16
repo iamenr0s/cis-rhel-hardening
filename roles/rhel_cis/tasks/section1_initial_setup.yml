@@ -90,6 +90,14 @@
       changed_when: true
 
 # --- 1.2.x Package management -----------------------------------------------
+- name: 1.2.1.1 | Ensure the tool to check GPG keys is installed
+  ansible.builtin.dnf:
+    name: sequoia-sq
+    state: present
+  when:
+    - cis_dnf_gpgcheck | bool
+    - cis_os.sequoia_sq | default(false)
+
 - name: 1.2.1.2 | Ensure gpgcheck is globally activated
   community.general.ini_file:
     path: /etc/dnf/dnf.conf

@@ -72,6 +72,10 @@
       args:
         creates: "{{ _vm_dir }}/id_ed25519"
 
+    - name: Create a sudo password for this VM
+      ansible.builtin.set_fact:
+        _vm_sudo_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+
     - name: Write the cloud-init data
       ansible.builtin.copy:
         dest: "{{ _vm_dir }}/seed/{{ item.name }}"
@@ -87,7 +91,9 @@
             #cloud-config
             users:
               - name: ansible
-                sudo: "ALL=(ALL) NOPASSWD: ALL"
+                sudo: "ALL=(ALL) ALL"
+                lock_passwd: false
+                plain_text_passwd: {{ _vm_sudo_password }}
                 ssh_authorized_keys:
                   - {{ lookup('ansible.builtin.file', _vm_dir ~ '/id_ed25519.pub') }}
       loop_control:
@@ -104,6 +110,7 @@
       loop:
         - vol-create-as default {{ _vm_name }}.qcow2 1M --format qcow2
         - vol-upload {{ _vm_name }}.qcow2 {{ _vm_cache }}/{{ _vm_image }} --pool default
+        - vol-create-as default {{ _vm_name }}-data.qcow2 16G --format qcow2
         - vol-create-as default {{ _vm_name }}-seed.iso 1M --format raw
         - vol-upload {{ _vm_name }}-seed.iso {{ _vm_dir }}/seed.iso --pool default
       changed_when: true
@@ -120,6 +127,7 @@
           - --memory=2048
           - --import
           - --disk=vol=default/{{ _vm_name }}.qcow2,bus=virtio
+          - --disk=vol=default/{{ _vm_name }}-data.qcow2,bus=virtio,serial=cisdata  # see prepare.yml
           - --disk=vol=default/{{ _vm_name }}-seed.iso,device=cdrom
           - --network=network=default,model=virtio
           - --osinfo=detect=on,require=off
@@ -145,5 +153,7 @@
               {{ _vm_name }}:
                 ansible_host: {{ _vm_address.stdout | regex_search('ipv4\s+([\d.]+)', '\1') | first }}
                 ansible_user: ansible
+                ansible_become_password: {{ _vm_sudo_password }}
                 ansible_ssh_private_key_file: {{ _vm_dir }}/id_ed25519
-                ansible_ssh_common_args: -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes
+                # Trying Kerberos first can take longer than Ansible waits for sudo.
+                ansible_ssh_common_args: -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o GSSAPIAuthentication=no

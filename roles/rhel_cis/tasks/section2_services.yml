@@ -47,6 +47,13 @@
     - cis_remove_xorg | bool
     - "'xorg-x11-server-common' in ansible_facts.packages"
 
+- name: 6.3.2.4 | Ensure postfix is installed for the auditd warning
+  ansible.builtin.dnf:
+    name: postfix
+    state: present
+  when: cis_mta_install | bool
+  register: _cis_postfix_installed
+
 - name: 2.1.21 | Ensure the mail transfer agent is local-only (postfix)
   ansible.builtin.lineinfile:
     path: /etc/postfix/main.cf
@@ -54,8 +61,18 @@
     line: inet_interfaces = loopback-only
   when:
     - cis_mta_local_only | bool
-    - "'postfix' in ansible_facts.packages"
+    - "'postfix' in ansible_facts.packages or cis_mta_install | bool"
+    - not (_cis_dry_run and _cis_postfix_installed is changed)
   notify: Restart postfix
+
+- name: 6.3.2.4 | Ensure postfix is enabled and active
+  ansible.builtin.systemd_service:
+    name: postfix
+    enabled: true
+    state: started
+  when:
+    - cis_mta_install | bool
+    - not (_cis_dry_run and _cis_postfix_installed is changed)
 
 # --- 2.2.x Client packages ---------------------------------------------------
 - name: 2.2.x | Ensure insecure client packages are not installed

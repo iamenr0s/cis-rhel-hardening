@@ -149,6 +149,9 @@ command:
     exec: authselect current --raw
     exit-status: 0
     stdout:
+{%   if cis_authselect_custom_profile | bool %}
+      - '/^custom[/]/'
+{%   endif %}
       - '/with-faillock/'
       - '/with-pwhistory/'
 {%   if cis_pam_disallow_nullok | bool %}
