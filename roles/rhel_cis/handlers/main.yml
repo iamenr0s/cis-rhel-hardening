@@ -25,9 +25,26 @@
     state: restarted
   when: cis_remediate | bool
 
+# journald keeps logs in memory until this or a reboot, and the reboot loses them.
+- name: Move the journal to disk
+  ansible.builtin.command: journalctl --flush
+  changed_when: true
+  when:
+    - cis_remediate | bool
+    - cis_journald_storage == 'persistent'
+
 - name: Restart rsyslog
   ansible.builtin.systemd_service:
     name: rsyslog
+    state: restarted
+  when:
+    - not _cis_dry_run  # a dry run may not have the package yet
+    - cis_logging_system == 'rsyslog'  # journald keeps it stopped
+
+- name: Restart journal upload
+  ansible.builtin.systemd_service:
+    name: systemd-journal-upload
+    daemon_reload: true
     state: restarted
   when: not _cis_dry_run  # a dry run may not have the package yet
 

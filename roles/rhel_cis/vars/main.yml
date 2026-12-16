@@ -37,6 +37,8 @@ cis_nologin_shells: [/sbin/nologin, /usr/sbin/nologin, /bin/false, /usr/bin/fals
 # -----------------------------------------------------------------------------
 cis_os_matrix:
   "8":
+    disable_overlay: true         # breaks containers
+    pwquality_required: true      # the scanner wants "required" in system-auth, the vendor has "requisite"
     benchmark: CIS Red Hat Enterprise Linux 8 Benchmark v4.0.0
     # EL8 system Python is 3.6 (platform-python). ansible-core 2.17+ cannot run
     # the dnf module there, so EL8 hosts must be managed with ansible-core 2.16.
@@ -51,6 +53,8 @@ cis_os_matrix:
     audit_watch_by_syscall: false # audit file watches as "-w", not "-a ... -F path="
     audit_exec_arch: false        # audit rules for programs name the architecture
   "9":
+    logging_system: journald      # the scanner fails rsyslog and journald running together
+    journal_remote_package: true  # on EL8 and EL10 the scanner then also wants a log server
     benchmark: CIS Red Hat Enterprise Linux 9 Benchmark v2.0.0
     max_ansible_core: ""
     yescrypt: false
@@ -61,6 +65,9 @@ cis_os_matrix:
     audit_watch_old_style: [/etc/issue, /etc/issue.net, /etc/hosts, /etc/sysconfig/network, /etc/selinux/]
     audit_exec_arch: false
   "10":
+    disable_overlay: true         # breaks containers
+    sequoia_sq: true
+    logging_system: journald
     benchmark: CIS Red Hat Enterprise Linux 10 Benchmark v1.0.1
     max_ansible_core: ""
     yescrypt: true

@@ -100,7 +100,7 @@ Platform differences are handled in `roles/rhel_cis/vars/main.yml`
 | 32-bit (`arch=b32`) audit rules | added on x86_64 if the kernel has IA32 emulation | same check | same check |
 | `/etc/sysconfig/network-scripts` audit watch | yes | yes | no (directory removed) |
 | auditd restart | `service auditd restart` | `service auditd restart` | `auditctl --signal reload` if `service` is not installed |
-| `overlay` module (CIS RHEL 10 1.1.1.6) | opt-in via `cis_disable_overlay` | opt-in | opt-in (breaks containers) |
+| `overlay` module (CIS RHEL 10 1.1.1.6) | disabled at Level 2 (breaks containers) | opt-in via `cis_disable_overlay` | disabled at Level 2 (breaks containers) |
 
 **CIS numbering.** Task names and goss titles use the RHEL 9 v2.0.0 control
 numbers. RHEL 8 v4.0.0 uses the same layout. RHEL 10 v1.0.1 is close, but some
@@ -367,11 +367,14 @@ Review these before the first run. Each one has a toggle in
 | **Shell timeout (TMOUT=900, read-only)** | Idle shells are logged out after 15 minutes, including tmux/screen panes. | `cis_shell_timeout`, `cis_shell_tmout` |
 | **umask 027** | New files are not world-readable. Can break shared directories and some deployments. | `cis_default_umask` |
 | **noexec on /tmp, /var/tmp, /dev/shm** | Breaks installers and applications that execute from temp directories. Filesystems are remounted immediately by default. | `cis_partitions`, `cis_partition_remount` |
-| **overlay disabled (opt-in, CIS RHEL 10)** | Breaks podman, docker, containerd, Kubernetes and toolbox. Off by default on every version. | `cis_disable_overlay` |
+| **overlay disabled (L2, RHEL 8 and 10)** | Breaks podman, docker, containerd, Kubernetes and toolbox. Set it to `false` on every host that runs containers. Off by default on RHEL 9. | `cis_disable_overlay` |
 | **usb-storage, squashfs, udf disabled** | USB disks stop working. udf is needed for provisioning on some clouds (e.g. Azure). | `cis_disable_usb_storage`, `cis_fs_modules_l2` |
 | **can, firewire-core, atm disabled (RHEL 8 and 10)** | CAN bus devices (vehicles, industrial equipment) and FireWire devices stop working. | `cis_disable_extra_modules`, `cis_extra_modules` |
+| **Postfix installed (L2)** | auditd emails root when the audit disk fills up, which needs a mail server. Postfix only listens on the host itself. Turn it off if the host has another mail server. | `cis_mta_install`, `cis_mta_local_only` |
+| **Custom authselect profile** | The host moves to `custom/cis-hardening`. Its files are links to the profile it used before, so PAM itself does not change. On RHEL 8 `system-auth` is a copy with one setting changed, so it no longer gets vendor updates. | `cis_authselect_custom_profile` |
 | **auditd (L2)** `admin_space_left_action = single`, `disk_full_action = single` | When the audit partition fills, **the host drops to single-user mode**. `keep_logs` never deletes logs. Size and monitor `/var/log/audit`. | `cis_auditd_*` |
 | **Immutable audit rules (L2)** | Audit rule changes need a reboot. | `cis_auditd_immutable` |
+| **rsyslog stopped (RHEL 9 and 10)** | CIS wants one logging system, so journald replaces rsyslog. `/var/log/messages` and `/var/log/secure` are no longer written: use `journalctl`. Log agents that read those files, hand-written rsyslog forwarding and rsyslog log servers stop working. Hosts with `cis_rsyslog_remote_target` keep rsyslog. | `cis_logging_system: rsyslog` |
 | **AIDE database build** | Heavy disk I/O for several minutes on the first run. | `cis_aide` |
 | **No weak dependencies in dnf (L2, RHEL 8 and 10)** | Packages that are only recommended are no longer installed automatically. | `cis_dnf_disable_weak_deps` |
 | **GDM removed (L2 Server)** | Removes the graphical login. | `cis_remove_gdm`, `cis_remove_xorg` |
@@ -395,7 +398,9 @@ These are reported as findings or left to you:
   crypto-policies doesn't support `etm@SSH`, and password history when pam
   doesn't read `pwhistory.conf` (older EL8 pam). Update the packages and run
   the role again.
-- **overlay** (CIS RHEL 10 1.1.1.6) is opt-in because it breaks containers.
+- **Sending the journal to a log server** (6.2.2.1.x) unless you set
+  `cis_journal_upload_url`. Without it, OpenSCAP reports `systemd-journal-remote`
+  as missing on RHEL 8 and 10.
 - **repo_gpgcheck** (1.2.1.3) is off by default. Many third-party, mirror and
   Satellite content-view repositories do not sign metadata.
 - Manual CIS controls: IPv6 status, approved services and open ports,
@@ -431,7 +436,12 @@ are in clearly named files you can remove:
 - `/etc/audit/rules.d/50-cis.rules`, `99-finalize.rules`
 - `/etc/crypto-policies/policies/modules/NO-*.pmod`
   (then run `update-crypto-policies --set DEFAULT`)
+- `/etc/cron.d/aidecheck`
+- rsyslog: `systemctl enable --now rsyslog`
+- `/etc/systemd/journal-upload.conf.d/60-cis.conf`
+  (then run `systemctl disable --now systemd-journal-upload`)
 - authselect features: `authselect disable-feature with-faillock` and similar
+- authselect profile: `authselect select <your earlier profile> <its features>`
 - masked services: `systemctl unmask <unit>`
 
 ## Building a CIS image and scoring it

@@ -39,3 +39,66 @@
         executable: /bin/bash
       become: true
       changed_when: true
+
+    - name: Install the test log server
+      ansible.builtin.dnf:
+        name: systemd-journal-remote
+        state: present
+      become: true
+
+    # Its own unit, because the role masks the packaged receiver.
+    - name: Configure the test log server
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/test-log-server.service
+        content: |
+          [Service]
+          ExecStart=/usr/lib/systemd/systemd-journal-remote --listen-http=127.0.0.1:19532 --output=/var/log/journal/remote/
+          User=systemd-journal-remote
+          LogsDirectory=journal/remote
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+
+    - name: Enable the test log server (the reboot below starts it)
+      ansible.builtin.systemd_service:
+        name: test-log-server
+        daemon_reload: true
+        enabled: true
+      become: true
+
+    # Cloud images have a single partition. CIS wants these separate (1.1.2.x),
+    # like the images that image_build.yml makes. The reboot switches to them.
+    - name: Move the CIS directories to their own partitions on the second disk
+      ansible.builtin.shell: |
+        set -euo pipefail
+        disk=$(readlink -f /dev/disk/by-id/virtio-cisdata)
+        printf 'size=%s\n' 8G 1G 1G 1G 1G 2G | sfdisk --quiet --label gpt "$disk"
+        udevadm settle
+        number=0
+        # Parents first, so each one is mounted inside the copy of its parent.
+        for dir in /var /var/tmp /var/log /var/log/audit /home /tmp; do
+          number=$((number + 1))
+          mkfs.xfs -q "$disk$number"
+          mkdir -p "/mnt$dir"
+          mount "$disk$number" "/mnt$dir"
+          echo "UUID=$(blkid -s UUID -o value "$disk$number") $dir xfs defaults 0 0" >> /etc/fstab
+        done
+        cp -a /var /home /tmp /mnt/
+        umount -R /mnt/var /mnt/home /mnt/tmp
+      args:
+        executable: /bin/bash
+        creates: /dev/disk/by-id/virtio-cisdata-part1
+      become: true
+
+    - name: Reboot to use the partitions
+      ansible.builtin.reboot:
+      become: true
+
+    - name: Check that every directory has its own partition
+      ansible.builtin.command: mountpoint {{ item }}
+      loop: [/var, /var/tmp, /var/log, /var/log/audit, /home, /tmp]
+      changed_when: false

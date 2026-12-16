@@ -8,3 +8,4 @@ cis_level: 2
 cis_ssh_allow_users: [ansible]
 cis_grub_password_hash: grub.pbkdf2.sha512.10000.57FE984E55D9FCA9A0050306090B1E965813AF674400799D2EBCA594AA8F9F656A78D4658DD0470FE1C03CB9C65422EA079BA2D36589D89A7096CCE2E766DAD0.BECA75B608106C4B21F7E904473FD07C4FA9E0CB081ECBF7DD8D826310955754B79EE53F8BCBCA6ED1774FC9985A9FB5DBFF85D6EF43A3D5FF45D7BE33DF3494  # of a random password nobody kept
 cis_password_aging_existing_users: true  # root has a password, see prepare.yml
+cis_journal_upload_url: http://127.0.0.1:19532  # the test log server, see prepare.yml

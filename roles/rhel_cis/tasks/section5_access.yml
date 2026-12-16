@@ -216,6 +216,49 @@
         _cis_findings: "{{ _cis_findings + ['5.3.2.x PAM is not managed by authselect; faillock/pwhistory/nullok were not configured'] }}"
       when: _cis_authselect.rc != 0
 
+    - name: 5.3.2.1 | Use a custom authselect profile
+      when:
+        - cis_authselect_custom_profile | bool
+        - _cis_authselect.rc == 0
+        - not _cis_authselect.stdout.startswith('custom/')
+      block:
+        - name: 5.3.2.1 | Create a custom profile that links to the current one
+          ansible.builtin.command: >-
+            authselect create-profile cis-hardening --base-on={{ _cis_authselect.stdout.split() | first }}
+            --symlink-meta --symlink-nsswitch --symlink-pam
+          args:
+            creates: /etc/authselect/custom/cis-hardening
+
+        # Without --force, so it stops instead of overwriting files changed by hand.
+        - name: 5.3.2.1 | Select the custom profile with the same features
+          ansible.builtin.command: authselect select custom/cis-hardening {{ _cis_authselect.stdout.split()[1:] | join(' ') }}
+          changed_when: true
+
+    # "required" also rejects weak passwords. The file becomes a copy, so on RHEL 8
+    # system-auth no longer follows the vendor's.
+    - name: 5.3.2.3 | Use the pwquality setting OpenSCAP expects in system-auth
+      ansible.builtin.shell: |
+        set -e
+        file=/etc/authselect/custom/cis-hardening/system-auth
+        grep -qE '^password\s+requisite\s+pam_pwquality\.so' "$file" || exit 0
+        sed -i -E 's/^(password\s+)requisite(\s+pam_pwquality\.so)/\1required \2/' "$file"
+        authselect apply-changes
+        echo changed
+      register: _cis_pwquality_control
+      changed_when: "'changed' in _cis_pwquality_control.stdout_lines"
+      when:
+        - cis_authselect_custom_profile | bool
+        - cis_os.pwquality_required | default(false)
+        - _cis_authselect.rc == 0
+        - _cis_authselect.stdout.split() | first in ['custom/cis-hardening'] or not _cis_authselect.stdout.startswith('custom/')
+
+    - name: 5.3.2.1 | Read the profile again
+      ansible.builtin.command: authselect current --raw
+      register: _cis_authselect
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
     - name: 5.3.2.x | Configure authselect features
       when: _cis_authselect.rc == 0
       block:

@@ -38,7 +38,7 @@ Tags: `rhel_cis_section1` to `rhel_cis_section7` select one benchmark section; `
 ## Testing
 
 [Molecule](molecule/default) boots the AlmaLinux cloud image in a KVM virtual machine,
-set up with cloud-init, then:
+set up with cloud-init and the separate partitions CIS asks for, then:
 
 1. does a dry run, applies every Level 2 control and reboots
 2. runs the role again to prove nothing changes

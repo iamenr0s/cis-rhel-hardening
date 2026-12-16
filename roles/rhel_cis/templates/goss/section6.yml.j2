@@ -1,5 +1,6 @@
 {# Section 6 - Logging and auditing #}
 {% set check_rsyslog = cis_logging | bool and cis_logging_system == 'rsyslog' %}
+{% set check_upload = cis_journal_remote_install | bool and cis_journal_upload_url | length > 0 %}
 package:
 {% if cis_aide | bool %}
   aide: {installed: true, title: 'CIS 6.1.1 - AIDE installed'}
@@ -7,16 +8,24 @@ package:
 {% if check_rsyslog %}
   rsyslog: {installed: true, title: 'CIS 6.2.3.1 - rsyslog installed'}
 {% endif %}
+{% if cis_journal_remote_install | bool %}
+  systemd-journal-remote: {installed: true, title: 'CIS 6.2.2.1.1 - systemd-journal-remote installed'}
+{% endif %}
 {% if cis_auditd | bool %}
   audit: {installed: true, title: 'CIS 6.3.1.1 - auditd installed'}
 {% endif %}
 
 service:
-{% if cis_aide | bool %}
-  aidecheck.timer: {enabled: true, running: true, title: 'CIS 6.1.2 - AIDE runs regularly'}
-{% endif %}
 {% if check_rsyslog %}
   rsyslog: {enabled: true, running: true, title: 'CIS 6.2.3.2 - rsyslog enabled and running'}
+{% elif cis_logging | bool %}
+  rsyslog: {enabled: false, running: false, title: 'CIS 6.2.1.4 - rsyslog does not run next to journald'}
+{% endif %}
+{% if check_upload %}
+  systemd-journal-upload: {enabled: true, running: true, title: 'CIS 6.2.2.1.3 - journal is sent to the log server'}
+{% endif %}
+{% if cis_mta_install | bool %}
+  postfix: {enabled: true, running: true, title: 'CIS 6.3.2.4 - postfix can send the auditd warning'}
 {% endif %}
 {% if cis_auditd | bool %}
   auditd: {enabled: true, running: true, title: 'CIS 6.3.1.4 - auditd enabled and running'}
@@ -25,12 +34,22 @@ service:
 file:
 {% if cis_aide | bool %}
   /var/lib/aide/aide.db.gz: {exists: true, title: 'CIS 6.1.1 - AIDE database initialised'}
+  /etc/cron.d/aidecheck:
+    title: 'CIS 6.1.2 - AIDE runs regularly'
+    exists: true
+    contents: ['{{ cis_aide_check_cron }} root /usr/sbin/aide --check']
 {% endif %}
 {% if check_rsyslog %}
   /etc/rsyslog.d/00-cis-filecreatemode.conf:
     title: 'CIS 6.2.3.4 - rsyslog FileCreateMode'
     exists: true
     contents: ['/^[$]FileCreateMode {{ cis_rsyslog_file_create_mode }}$/']
+{% endif %}
+{% if check_upload %}
+  /etc/systemd/journal-upload.conf.d/60-cis.conf:
+    title: 'CIS 6.2.2.1.2 - log server configured'
+    exists: true
+    contents: ['URL={{ cis_journal_upload_url }}']
 {% endif %}
 {% if cis_auditd | bool %}
   /etc/audit/auditd.conf:
@@ -54,7 +73,7 @@ command:
     stdout:
       - '/^Storage={{ cis_journald_storage }}$/'
       - '/^Compress=yes$/'
-      - '/^ForwardToSyslog={{ 'yes' if check_rsyslog else 'no' }}$/'
+      - '/^ForwardToSyslog=no$/'
 {% endif %}
 {% if cis_logfile_permissions | bool %}
   logfile-permissions:

@@ -96,9 +96,9 @@ cis_fs_modules_l2: [squashfs, udf]
 # usb-storage: L1 Server / L2 Workstation. Blocks USB mass-storage devices.
 cis_disable_usb_storage: "{{ cis_l1_server_l2_ws }}"
 # overlay: a CIS RHEL 10 control (1.1.1.6). Disabling it BREAKS podman, docker,
-# containerd, Kubernetes and toolbox. Off by default; enable only on hosts that
-# never run containers. Applies to every version if you turn it on.
-cis_disable_overlay: false
+# containerd, Kubernetes and toolbox. On by default at Level 2 on EL8 and EL10,
+# where OpenSCAP checks it. Set it to false on hosts that run containers.
+cis_disable_overlay: "{{ (cis_l2 | bool) and (cis_os.disable_overlay | default(false)) }}"
 
 # 1.1.2.x  Mount options on separate partitions.
 # The role never creates or resizes partitions. For each mount point that
@@ -231,6 +231,9 @@ cis_unneeded_services:
 cis_remove_xorg: "{{ cis_l2_server }}"
 # 2.1.21  Mail transfer agent listens on loopback only (postfix, if installed)
 cis_mta_local_only: "{{ cis_l1 }}"
+# Install postfix, so auditd can send its disk space warning (6.3.2.4). Set to
+# false if the host has another mail server.
+cis_mta_install: "{{ (cis_auditd | bool) and cis_auditd_space_left_action == 'email' }}"
 
 # 2.2.x  Insecure client packages to remove
 cis_remove_client_packages: true
@@ -332,8 +335,8 @@ cis_ssh_allow_groups: []
 cis_ssh_deny_users: []
 cis_ssh_deny_groups: []
 cis_ssh_banner: /etc/issue.net
-cis_ssh_client_alive_interval: 15
-cis_ssh_client_alive_count_max: 3
+cis_ssh_client_alive_interval: 45
+cis_ssh_client_alive_count_max: 1
 cis_ssh_login_grace_time: 60
 cis_ssh_log_level: VERBOSE            # INFO or VERBOSE
 cis_ssh_max_auth_tries: 4
@@ -362,6 +365,9 @@ cis_su_group_members: []
 # 5.3.x  PAM (via authselect). Systems not managed by authselect are skipped
 # and reported. Watch for lockouts: wrong passwords now lock accounts.
 cis_pam: "{{ cis_l1 }}"
+# Use a custom authselect profile. Its files are links to the profile in use, so
+# PAM works the same and still gets vendor updates.
+cis_authselect_custom_profile: "{{ cis_l1 }}"
 cis_faillock_deny: 5
 cis_faillock_unlock_time: 900
 cis_faillock_even_deny_root: "{{ cis_l2 }}"     # LOCKOUT RISK for root
@@ -414,13 +420,23 @@ cis_remove_nologin_from_shells: "{{ cis_l1 }}"
 # 6.1.x  AIDE file integrity. The initial database build can take many
 # minutes and causes heavy disk I/O.
 cis_aide: "{{ cis_l1 }}"
-cis_aide_check_oncalendar: "*-*-* 05:00:00"
+cis_aide_check_cron: "0 5 * * *"       # OpenSCAP only looks for cron, not for a systemd timer
 cis_aide_init_timeout: 3600
 
-# 6.2.x  System logging. Pick ONE: rsyslog or journald
+# 6.2.x  System logging. Pick ONE: rsyslog or journald. journald stops rsyslog,
+# so /var/log/messages and /var/log/secure are no longer written. The default is
+# rsyslog on EL8 and for hosts that forward with it, journald on EL9 and EL10.
 cis_logging: "{{ cis_l1 }}"
-cis_logging_system: rsyslog
+cis_logging_system: "{{ 'rsyslog' if cis_rsyslog_remote_target | length > 0 else cis_os.logging_system | default('rsyslog') }}"
 cis_journald_storage: persistent
+# Package that can send the journal to a log server. Its receiver stays masked.
+cis_journal_remote_install: >-
+  {{ (cis_logging | bool)
+     and ((cis_os.journal_remote_package | default(false)) or cis_journal_upload_url | length > 0) }}
+# Log server that accepts journald logs, e.g. "https://loghost.example.com:19532".
+# https needs the host's key and certificate, and the CA, in the files listed in
+# /etc/systemd/journal-upload.conf. http sends the logs unencrypted.
+cis_journal_upload_url: ""
 cis_rsyslog_file_create_mode: "0640"
 cis_rsyslog_remote_target: ""         # e.g. "loghost.example.com:514" (tcp)
 cis_logfile_permissions: "{{ cis_l1 }}"
