@@ -200,5 +200,32 @@
         ]
       }
     }
+  },
+  {
+    "run": "49854016323",
+    "commit": "ea4344b6cf7fdd67bb2d1cd95ca36d9701b0cd2d",
+    "systems": {
+      "almalinux10": {
+        "os": "AlmaLinux 10.3",
+        "score": 100.0,
+        "pass_rate": 100.0,
+        "scanned_at": "2026-12-16T17:31:42Z",
+        "failed_rules": []
+      },
+      "almalinux8": {
+        "os": "AlmaLinux 8.10",
+        "score": 100.0,
+        "pass_rate": 100.0,
+        "scanned_at": "2026-12-16T17:19:30Z",
+        "failed_rules": []
+      },
+      "almalinux9": {
+        "os": "AlmaLinux 9.9",
+        "score": 100.0,
+        "pass_rate": 100.0,
+        "scanned_at": "2026-12-16T17:19:48Z",
+        "failed_rules": []
+      }
+    }
   }
 ]
