@@ -1,3 +1,5 @@
+[![Molecule](https://github.com/iamenr0s/cis-rhel-hardening/actions/workflows/molecule.yml/badge.svg)](https://github.com/iamenr0s/cis-rhel-hardening/actions/workflows/molecule.yml) [![Lint](https://github.com/iamenr0s/cis-rhel-hardening/actions/workflows/lint.yml/badge.svg)](https://github.com/iamenr0s/cis-rhel-hardening/actions/workflows/lint.yml) [![License: MIT](https://img.shields.io/github/license/iamenr0s/cis-rhel-hardening)](LICENSE)
+
 # CIS hardening for RHEL 8, 9 and 10 families (Ansible remediation role)
 
 Ansible project that **changes** RHEL, AlmaLinux, Rocky Linux and CentOS
@@ -60,6 +62,11 @@ minimum score. See
 - [Building a CIS image and scoring it](#building-a-cis-image-and-scoring-it)
 - [Scoring any host (scan.yml)](#scoring-any-host-scanyml)
 - [Project layout](#project-layout)
+- [References](#references)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
+- [Author Information](#author-information)
 
 ---
 
@@ -672,3 +679,22 @@ before/after comparison for a fleet.
 - ansible-lockdown RHEL8-CIS / RHEL9-CIS - larger community roles covering
   the same benchmarks, if you need per-rule variables and their own audit
   content
+
+## Contributing
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the
+local pipeline commands and pull request checklist. This project follows the
+[Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+See [SECURITY.md](SECURITY.md) — GitHub private vulnerability reporting, no
+public issues for security bugs.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
+## Author Information
+
+Author: iamenr0s
